@@ -33,3 +33,5 @@ test("rejects domain starting with a dot", () =>
   assert.equal(isValidEmail("a@.b.co"), false));
 test("rejects domain ending with a dot", () =>
   assert.equal(isValidEmail("a@b.co."), false));
+test("rejects empty label in domain", () =>
+  assert.equal(isValidEmail("a@b..co"), false));
