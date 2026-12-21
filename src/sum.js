@@ -1,2 +1,3 @@
 export const sum = (a, b) => a + b;
-export { clamp } from "./clamp.js";
+export const clamp = (value, min, max) =>
+  value < min ? min : value > max ? max : value;
