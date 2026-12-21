@@ -21,3 +21,13 @@ jobs:
             echo "::error::This PR changes src/ but not CHANGELOG.md. Add a line under '## Unreleased' describing the change."
             exit 1
           fi
+      # Each changelog line added by a PR matches the team's rule, kept in a repository variable.
+      - if: github.event_name == 'pull_request'
+        env: { BASE: "${{ github.base_ref }}", RULE: "${{ vars.CHANGELOG_LINE_RULE }}", HELP: "${{ vars.CHANGELOG_LINE_HELP }}" }
+        run: |
+          added=$(git diff "origin/$BASE...HEAD" -- CHANGELOG.md | grep '^+- ' || true)
+          if [ -n "$added" ] && grep -vE "$RULE" <<<"$added" | grep -q .; then
+            echo "::error::$HELP Offending lines:"
+            grep -vE "$RULE" <<<"$added"
+            exit 1
+          fi
