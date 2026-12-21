@@ -13,3 +13,8 @@ export const truncate = (text, max) => {
     throw new RangeError("max must be an integer >= 1");
   return text.length <= max ? text : text.slice(0, max - 1) + "…";
 };
+
+export const capitalize = (text) => {
+  if (typeof text !== "string") throw new TypeError("text must be a string");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { slugify, truncate } from "../src/strings.js";
+import { slugify, truncate, capitalize } from "../src/strings.js";
 
 test("slugify handles the example", () =>
   assert.equal(slugify("  Hello, World!  "), "hello-world"));
@@ -28,4 +28,15 @@ test("truncate throws RangeError for invalid max", () => {
   for (const max of [0, -1, 1.5, "5", NaN]) {
     assert.throws(() => truncate("hello", max), RangeError);
   }
+});
+test("capitalize upper-cases the first character only", () => {
+  assert.equal(capitalize("hello World"), "Hello World");
+  assert.equal(capitalize("Hello"), "Hello");
+  assert.equal(capitalize("hELLO"), "HELLO");
+});
+test("capitalize returns empty string for empty string", () =>
+  assert.equal(capitalize(""), ""));
+test("capitalize throws TypeError for non-string", () => {
+  assert.throws(() => capitalize(42), TypeError);
+  assert.throws(() => capitalize(null), TypeError);
 });
