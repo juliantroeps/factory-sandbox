@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "node --check src/sum.js && node --check src/strings.js",
+    "lint": "node --check src/sum.js && node --check src/strings.js && node --check src/email.js",
     "test": "node --test"
   }
 }
