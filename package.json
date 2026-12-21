@@ -3,11 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-<<<<<<< HEAD
-    "lint": "node --check src/sum.js && node --check src/email.js",
-=======
-    "lint": "node --check src/sum.js && node --check src/strings.js",
->>>>>>> origin/main
+    "lint": "node --check src/sum.js && node --check src/strings.js && node --check src/email.js",
     "test": "node --test"
   }
 }
