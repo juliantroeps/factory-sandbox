@@ -18,3 +18,9 @@ export const capitalize = (text) => {
   if (typeof text !== "string") throw new TypeError("text must be a string");
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
+
+export const wordCount = (text) => {
+  if (typeof text !== "string") throw new TypeError("text must be a string");
+  const trimmed = text.trim();
+  return trimmed === "" ? 0 : trimmed.split(/\s+/).length;
+};

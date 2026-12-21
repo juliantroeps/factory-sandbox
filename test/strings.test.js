@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { slugify, truncate, capitalize } from "../src/strings.js";
+import { slugify, truncate, capitalize, wordCount } from "../src/strings.js";
 
 test("slugify handles the example", () =>
   assert.equal(slugify("  Hello, World!  "), "hello-world"));
@@ -39,4 +39,17 @@ test("capitalize returns empty string for empty string", () =>
 test("capitalize throws TypeError for non-string", () => {
   assert.throws(() => capitalize(42), TypeError);
   assert.throws(() => capitalize(null), TypeError);
+});
+
+test("wordCount counts whitespace-separated words", () => {
+  assert.equal(wordCount("hello world"), 2);
+  assert.equal(wordCount("  one \t two\nthree  "), 3);
+});
+test("wordCount returns 0 for empty or all-whitespace string", () => {
+  assert.equal(wordCount(""), 0);
+  assert.equal(wordCount(" \t\n "), 0);
+});
+test("wordCount throws TypeError for non-string", () => {
+  assert.throws(() => wordCount(42), TypeError);
+  assert.throws(() => wordCount(null), TypeError);
 });
