@@ -2,8 +2,24 @@
   "name": "factory-sandbox",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
-    "lint": "node --check src/sum.js && node --check src/strings.js && node --check src/email.js && node --check src/clamp.js",
-    "test": "node --test"
+    "start": "tsx src/server.ts",
+    "dev": "tsx watch src/server.ts",
+    "lint": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.5",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }
