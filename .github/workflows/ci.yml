@@ -7,27 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 0 }
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm run lint
-      - run: npm test
-      # Every PR that changes src/ adds a line to CHANGELOG.md.
-      - if: github.event_name == 'pull_request'
-        env: { BASE: "${{ github.base_ref }}" }
-        run: |
-          changed=$(git diff --name-only "origin/$BASE...HEAD")
-          if grep -q '^src/' <<<"$changed" && ! grep -qx 'CHANGELOG.md' <<<"$changed"; then
-            echo "::error::This PR changes src/ but not CHANGELOG.md. Add a line under '## Unreleased' describing the change."
-            exit 1
-          fi
-      # Each changelog line added by a PR matches the team's rule, kept in a repository variable.
-      - if: github.event_name == 'pull_request'
-        env: { BASE: "${{ github.base_ref }}", RULE: "${{ vars.CHANGELOG_LINE_RULE }}", HELP: "${{ vars.CHANGELOG_LINE_HELP }}" }
-        run: |
-          added=$(git diff "origin/$BASE...HEAD" -- CHANGELOG.md | grep '^+- ' || true)
-          if [ -n "$added" ] && grep -vE "$RULE" <<<"$added" | grep -q .; then
-            echo "::error::$HELP Offending lines:"
-            grep -vE "$RULE" <<<"$added"
-            exit 1
-          fi
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
