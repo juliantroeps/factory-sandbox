@@ -46,3 +46,40 @@ test("projects survive a restart", async () => {
   expect(html).toContain("Website");
   expect(html).toContain("WEB");
 });
+
+const KEY_MSG = "Key must be 2 to 6 capital letters (A–Z).";
+
+test.each(["A", "ABCDEFG", "web", "W3B", ""])("key %j is rejected", async (key) => {
+  const app = testApp();
+  const res = await post(app, `name=Site&key=${key}`);
+
+  expect(res.status).toBe(400);
+  const body = await res.text();
+  expect(body).toContain(KEY_MSG);
+  expect(body).toContain('value="Site"');
+  const html = await (await app.request("/")).text();
+  expect(html).toContain("No projects yet.");
+});
+
+test.each(["AB", "ABCDEF"])("key %s is accepted", async (key) => {
+  const res = await post(testApp(), `name=Site&key=${key}`);
+  expect(res.status).toBe(303);
+});
+
+test("a key already in use is rejected", async () => {
+  const app = testApp();
+  await post(app, "name=Website&key=WEB");
+  const res = await post(app, "name=Other&key=WEB");
+
+  expect(res.status).toBe(400);
+  expect(await res.text()).toContain("Key WEB is already in use.");
+  const html = await (await app.request("/")).text();
+  expect(html.match(/\(WEB\)/g)).toHaveLength(1);
+});
+
+test("an empty name is rejected", async () => {
+  const res = await post(testApp(), "name=%20&key=WEB");
+
+  expect(res.status).toBe(400);
+  expect(await res.text()).toContain("Name is required.");
+});

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { DatabaseSync } from "node:sqlite";
 import { Layout } from "./layout";
-import { createProject, listProjects, type Project } from "./projects";
+import { createProject, listProjects, type Project, validateProject } from "./projects";
 
 export type AppDeps = {
   db: DatabaseSync;
@@ -50,8 +50,15 @@ export const createApp = (deps: AppDeps) => {
 
   app.post("/projects", async (c) => {
     const body = await c.req.parseBody();
-    const name = String(body.name ?? "");
-    const key = String(body.key ?? "");
+    const name = String(body.name ?? "").trim();
+    const key = String(body.key ?? "").trim();
+    const error = validateProject(deps.db, { name, key });
+    if (error) {
+      return c.html(
+        <HomePage projects={listProjects(deps.db)} error={error} values={{ name, key }} />,
+        400,
+      );
+    }
     createProject(deps.db, { name, key });
     return c.redirect("/", 303);
   });
