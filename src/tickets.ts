@@ -1,0 +1,34 @@
+import type { DatabaseSync } from "node:sqlite";
+
+export type Ticket = {
+  id: number;
+  projectId: number;
+  number: number;
+  title: string;
+  description: string;
+  /** The `KEY-N` reference. */
+  key: string;
+};
+
+export const validateTicket = (input: { title: string }): string | null =>
+  input.title === "" ? "Title is required." : null;
+
+export const createTicket = (
+  db: DatabaseSync,
+  projectId: number,
+  input: { title: string; description: string },
+) => {
+  db.prepare(
+    "insert into tickets (project_id, number, title, description) select ?, coalesce(max(number), 0) + 1, ?, ? from tickets where project_id = ?",
+  ).run(projectId, input.title, input.description, projectId);
+};
+
+export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
+  db
+    .prepare(
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+              p.key || '-' || t.number as key
+       from tickets t join projects p on p.id = t.project_id
+       where t.project_id = ? order by t.number`,
+    )
+    .all(projectId) as Ticket[];

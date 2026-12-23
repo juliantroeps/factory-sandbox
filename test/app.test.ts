@@ -83,3 +83,79 @@ test("an empty name is rejected", async () => {
   expect(res.status).toBe(400);
   expect(await res.text()).toContain("Name is required.");
 });
+
+const postTicket = (app: ReturnType<typeof createApp>, key: string, body: string) =>
+  app.request(`/projects/${key}/tickets`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+test("the first tickets of a project are numbered KEY-1, KEY-2", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  const res = await postTicket(app, "ABC", "title=First&description=d");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/projects/ABC");
+  await postTicket(app, "ABC", "title=Second");
+
+  const html = await (await app.request("/projects/ABC")).text();
+  expect(html).toContain("ABC-1");
+  expect(html).toContain("First");
+  expect(html).toContain("ABC-2");
+  expect(html).toContain("Second");
+});
+
+test("each project counts its tickets on its own", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await post(app, "name=Xyz&key=XYZ");
+  await postTicket(app, "ABC", "title=a");
+  await postTicket(app, "ABC", "title=b");
+  await postTicket(app, "XYZ", "title=c");
+
+  const html = await (await app.request("/projects/XYZ")).text();
+  expect(html).toContain("XYZ-1");
+  expect(html).not.toContain("XYZ-2");
+});
+
+test.each(["", "%20%20"])("ticket title %j is rejected", async (title) => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  const res = await postTicket(app, "ABC", `title=${title}&description=keep+me`);
+
+  expect(res.status).toBe(400);
+  const body = await res.text();
+  expect(body).toContain("Title is required.");
+  expect(body).toContain("keep me");
+  expect(body).toContain("No tickets yet.");
+  const html = await (await app.request("/projects/ABC")).text();
+  expect(html).toContain("No tickets yet.");
+});
+
+test("an unknown project key is a 404", async () => {
+  const app = testApp();
+  expect((await app.request("/projects/NOPE")).status).toBe(404);
+  expect((await postTicket(app, "NOPE", "title=x")).status).toBe(404);
+});
+
+test("the home page links to the project page", async () => {
+  const app = testApp();
+  await post(app, "name=Website&key=WEB");
+  expect(await (await app.request("/")).text()).toContain('href="/projects/WEB"');
+});
+
+test("tickets survive a restart", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "db-")), "tracker.db");
+  const uploadDir = mkdtempSync(join(tmpdir(), "uploads-"));
+  const a = openDb(path);
+  const appA = createApp({ db: a, uploadDir });
+  await post(appA, "name=Alpha&key=ABC");
+  await postTicket(appA, "ABC", "title=Persist");
+  a.close();
+
+  const b = createApp({ db: openDb(path), uploadDir });
+  const html = await (await b.request("/projects/ABC")).text();
+  expect(html).toContain("ABC-1");
+  expect(html).toContain("Persist");
+});
