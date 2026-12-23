@@ -159,3 +159,38 @@ test("tickets survive a restart", async () => {
   expect(html).toContain("ABC-1");
   expect(html).toContain("Persist");
 });
+
+test("the ticket page shows the key, title and description", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=Fix+login&description=Steps%E2%80%A6");
+
+  const res = await app.request("/tickets/ABC-1");
+  expect(res.status).toBe(200);
+  const html = await res.text();
+  expect(html).toContain("ABC-1");
+  expect(html).toContain("Fix login");
+  expect(html).toContain("Steps…");
+  expect(html).toContain('href="/projects/ABC"');
+  expect(await (await app.request("/projects/ABC")).text()).toContain('href="/tickets/ABC-1"');
+});
+
+test.each(["ABC-2", "XYZ-1", "abc-1", "ABC-0", "ABC-01", "A-1"])(
+  "ticket %s is a 404",
+  async (ref) => {
+    const app = testApp();
+    await post(app, "name=Alpha&key=ABC");
+    await postTicket(app, "ABC", "title=One");
+    expect((await app.request(`/tickets/${ref}`)).status).toBe(404);
+  },
+);
+
+test("ticket descriptions are escaped", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=T&description=%3Cb%3Ebold%3C%2Fb%3E");
+
+  const html = await (await app.request("/tickets/ABC-1")).text();
+  expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
+  expect(html).not.toContain("<b>bold</b>");
+});

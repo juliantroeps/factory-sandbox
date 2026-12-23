@@ -32,3 +32,19 @@ export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
        where t.project_id = ? order by t.number`,
     )
     .all(projectId) as Ticket[];
+
+
+const REF = /^([A-Z]{2,6})-([1-9][0-9]*)$/;
+
+export const getTicketByRef = (db: DatabaseSync, ref: string): Ticket | undefined => {
+  const m = REF.exec(ref);
+  if (!m) return undefined;
+  return db
+    .prepare(
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+              p.key || '-' || t.number as key
+       from tickets t join projects p on p.id = t.project_id
+       where p.key = ? and t.number = ?`,
+    )
+    .get(m[1] as string, Number(m[2])) as Ticket | undefined;
+};

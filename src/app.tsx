@@ -8,7 +8,7 @@ import {
   type Project,
   validateProject,
 } from "./projects";
-import { createTicket, listTickets, type Ticket, validateTicket } from "./tickets";
+import { createTicket, getTicketByRef, listTickets, type Ticket, validateTicket } from "./tickets";
 
 export type AppDeps = {
   db: DatabaseSync;
@@ -69,7 +69,7 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
       <ul>
         {tickets.map((t) => (
           <li>
-            {t.key} {t.title}
+            <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
           </li>
         ))}
       </ul>
@@ -86,6 +86,21 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
     </form>
   </Layout>
 );
+
+const TicketPage = ({ ticket }: { ticket: Ticket }) => {
+  const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
+  return (
+    <Layout title={`${ticket.key} ${ticket.title}`}>
+      <p>
+        <a href={`/projects/${projectKey}`}>Back to {projectKey}</a>
+      </p>
+      <h1>
+        {ticket.key} {ticket.title}
+      </h1>
+      <p>{ticket.description}</p>
+    </Layout>
+  );
+};
 
 /** The whole app, without a port: tests call `app.request()` on it. */
 export const createApp = (deps: AppDeps) => {
@@ -134,6 +149,12 @@ export const createApp = (deps: AppDeps) => {
     }
     createTicket(deps.db, project.id, { title, description });
     return c.redirect(`/projects/${project.key}`, 303);
+  });
+
+  app.get("/tickets/:ref", (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    return c.html(<TicketPage ticket={ticket} />);
   });
 
   return app;
