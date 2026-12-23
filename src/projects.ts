@@ -19,3 +19,6 @@ export const validateProject = (
   if (taken) return `Key ${input.key} is already in use.`;
   return null;
 };
+
+export const getProjectByKey = (db: DatabaseSync, key: string): Project | undefined =>
+  db.prepare("select id, name, key from projects where key = ?").get(key) as Project | undefined;

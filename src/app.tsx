@@ -1,7 +1,14 @@
 import { Hono } from "hono";
 import type { DatabaseSync } from "node:sqlite";
 import { Layout } from "./layout";
-import { createProject, listProjects, type Project, validateProject } from "./projects";
+import {
+  createProject,
+  getProjectByKey,
+  listProjects,
+  type Project,
+  validateProject,
+} from "./projects";
+import { createTicket, getTicketByRef, listTickets, type Ticket, validateTicket } from "./tickets";
 
 export type AppDeps = {
   db: DatabaseSync;
@@ -25,7 +32,9 @@ const HomePage = ({ projects, error, values }: HomePageProps) => (
       <ul>
         {projects.map((p) => (
           <li>
-            {p.name} ({p.key})
+            <a href={`/projects/${p.key}`}>
+              {p.name} ({p.key})
+            </a>
           </li>
         ))}
       </ul>
@@ -41,6 +50,57 @@ const HomePage = ({ projects, error, values }: HomePageProps) => (
     </form>
   </Layout>
 );
+
+type ProjectPageProps = {
+  project: Project;
+  tickets: Ticket[];
+  error?: string;
+  values?: { title: string; description: string };
+};
+
+const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
+  <Layout title={`${project.name} (${project.key})`}>
+    <h1>
+      {project.name} ({project.key})
+    </h1>
+    {tickets.length === 0 ? (
+      <p>No tickets yet.</p>
+    ) : (
+      <ul>
+        {tickets.map((t) => (
+          <li>
+            <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
+          </li>
+        ))}
+      </ul>
+    )}
+    {error ? <p role="alert">{error}</p> : null}
+    <form method="post" action={`/projects/${project.key}/tickets`}>
+      <label>
+        Title <input name="title" value={values?.title ?? ""} />
+      </label>
+      <label>
+        Description <textarea name="description">{values?.description ?? ""}</textarea>
+      </label>
+      <button type="submit">Create ticket</button>
+    </form>
+  </Layout>
+);
+
+const TicketPage = ({ ticket }: { ticket: Ticket }) => {
+  const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
+  return (
+    <Layout title={`${ticket.key} ${ticket.title}`}>
+      <p>
+        <a href={`/projects/${projectKey}`}>Back to {projectKey}</a>
+      </p>
+      <h1>
+        {ticket.key} {ticket.title}
+      </h1>
+      <p>{ticket.description}</p>
+    </Layout>
+  );
+};
 
 /** The whole app, without a port: tests call `app.request()` on it. */
 export const createApp = (deps: AppDeps) => {
@@ -61,6 +121,40 @@ export const createApp = (deps: AppDeps) => {
     }
     createProject(deps.db, { name, key });
     return c.redirect("/", 303);
+  });
+
+  app.get("/projects/:key", (c) => {
+    const project = getProjectByKey(deps.db, c.req.param("key"));
+    if (!project) return c.notFound();
+    return c.html(<ProjectPage project={project} tickets={listTickets(deps.db, project.id)} />);
+  });
+
+  app.post("/projects/:key/tickets", async (c) => {
+    const project = getProjectByKey(deps.db, c.req.param("key"));
+    if (!project) return c.notFound();
+    const body = await c.req.parseBody();
+    const title = String(body.title ?? "").trim();
+    const description = String(body.description ?? "").trim();
+    const error = validateTicket({ title });
+    if (error) {
+      return c.html(
+        <ProjectPage
+          project={project}
+          tickets={listTickets(deps.db, project.id)}
+          error={error}
+          values={{ title, description }}
+        />,
+        400,
+      );
+    }
+    createTicket(deps.db, project.id, { title, description });
+    return c.redirect(`/projects/${project.key}`, 303);
+  });
+
+  app.get("/tickets/:ref", (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    return c.html(<TicketPage ticket={ticket} />);
   });
 
   return app;
