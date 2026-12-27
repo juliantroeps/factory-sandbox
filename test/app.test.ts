@@ -233,6 +233,78 @@ test("a database made before statuses existed opens with tickets in Backlog", as
   expect((await app.request("/tickets/ABC-1")).status).toBe(200);
   await postTicket(app, "ABC", "title=New");
   expect(column(await (await app.request("/projects/ABC")).text(), "Backlog")).toContain("ABC-2");
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("Priority: none");
+  expect((await postPriority(app, "ABC-1", "priority=Low")).status).toBe(303);
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("Priority: Low");
+});
+
+const postPriority = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
+  app.request(`/tickets/${ref}/priority`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+const priorityApp = async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=One");
+  return app;
+};
+const ticketPage = async (app: ReturnType<typeof createApp>) =>
+  (await app.request("/tickets/ABC-1")).text();
+
+test("a new ticket has no priority", async () => {
+  const page = await ticketPage(await priorityApp());
+  expect(page).toContain("Priority: none");
+  expect(page).toMatch(/<option value="" selected(="")?>None<\/option>/);
+});
+
+test("setting a priority shows on the ticket page, and an empty one clears it", async () => {
+  const app = await priorityApp();
+  const res = await postPriority(app, "ABC-1", "priority=High");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/tickets/ABC-1");
+  const page = await ticketPage(app);
+  expect(page).toContain("Priority: High");
+  expect(page).toMatch(/<option value="High" selected(="")?>/);
+
+  expect((await postPriority(app, "ABC-1", "priority=")).status).toBe(303);
+  expect(await ticketPage(app)).toContain("Priority: none");
+});
+
+test.each(["priority=Critical", "priority=high", "other=x"])(
+  "priority body %j is rejected and the priority stays",
+  async (body) => {
+    const app = await priorityApp();
+    await postPriority(app, "ABC-1", "priority=Low");
+    const res = await postPriority(app, "ABC-1", body);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Priority must be Urgent, High, Medium, Low or none.");
+    expect(await ticketPage(app)).toContain("Priority: Low");
+  },
+);
+
+test("setting a priority on an unknown ticket is a 404", async () => {
+  const app = await priorityApp();
+  expect((await postPriority(app, "ABC-9", "priority=High")).status).toBe(404);
+  expect((await postPriority(app, "NOPE-1", "priority=High")).status).toBe(404);
+});
+
+test("editing a ticket or setting its status keeps the priority", async () => {
+  const app = await priorityApp();
+  await postPriority(app, "ABC-1", "priority=Urgent");
+  await app.request("/tickets/ABC-1", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "title=Changed&description=d",
+  });
+  await app.request("/tickets/ABC-1/status", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "status=Done",
+  });
+  expect(await ticketPage(app)).toContain("Priority: Urgent");
 });
 
 const postStatus = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
@@ -295,6 +367,50 @@ test("setting a status on an unknown ticket is a 404", async () => {
   await post(app, "name=Alpha&key=ABC");
   expect((await postStatus(app, "ABC-9", "status=Done")).status).toBe(404);
   expect((await postStatus(app, "NOPE-1", "status=Done")).status).toBe(404);
+});
+
+const prioritized = async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  for (const t of ["One", "Two", "Three", "Four", "Five"]) await postTicket(app, "ABC", `title=${t}`);
+  await postPriority(app, "ABC-2", "priority=Low");
+  await postPriority(app, "ABC-3", "priority=Urgent");
+  await postPriority(app, "ABC-4", "priority=High");
+  await postPriority(app, "ABC-5", "priority=Medium");
+  return app;
+};
+
+test("a board column lists Urgent first and tickets without a priority last", async () => {
+  const app = await prioritized();
+  const col = column(await board(app), "Backlog");
+  const at = ["ABC-3", "ABC-4", "ABC-5", "ABC-2", "ABC-1"].map((k) => col.indexOf(k));
+  expect(at.every((i) => i >= 0)).toBe(true);
+  expect([...at].sort((a, b) => a - b)).toEqual(at);
+});
+
+test("tickets with the same priority keep their number order", async () => {
+  const app = await prioritized();
+  await postPriority(app, "ABC-1", "priority=High");
+  const col = column(await board(app), "Backlog");
+  expect(col.indexOf("ABC-1")).toBeLessThan(col.indexOf("ABC-4"));
+  expect(col.indexOf("ABC-3")).toBeLessThan(col.indexOf("ABC-1"));
+});
+
+test("priority ordering holds in other columns", async () => {
+  const app = await prioritized();
+  for (const n of [1, 2, 3]) await postStatus(app, `ABC-${n}`, "status=Todo");
+  const col = column(await board(app), "Todo");
+  expect(col.indexOf("ABC-3")).toBeLessThan(col.indexOf("ABC-2"));
+  expect(col.indexOf("ABC-2")).toBeLessThan(col.indexOf("ABC-1"));
+});
+
+test("a card shows its priority, and none when there is no priority", async () => {
+  const app = await prioritized();
+  const col = column(await board(app), "Backlog");
+  expect(col).toContain("<span>Urgent</span>");
+  const cards = col.match(/<li>[\s\S]*?<\/li>/g) ?? [];
+  const card = cards.find((c) => c.includes("ABC-1")) ?? "";
+  expect(card).not.toContain("<span>");
 });
 
 const postEdit = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
