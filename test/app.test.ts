@@ -194,3 +194,92 @@ test("ticket descriptions are escaped", async () => {
   expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
   expect(html).not.toContain("<b>bold</b>");
 });
+
+const postEdit = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
+  app.request(`/tickets/${ref}`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+test("a saved edit shows on the ticket page and in the list", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=Old+title&description=old+desc");
+
+  const res = await postEdit(app, "ABC-1", "title=New+title&description=new+desc");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/tickets/ABC-1");
+
+  const html = await (await app.request("/tickets/ABC-1")).text();
+  expect(html).toContain("New title");
+  expect(html).toContain("new desc");
+  expect(html).not.toContain("Old title");
+  const list = await (await app.request("/projects/ABC")).text();
+  expect(list).toContain("ABC-1");
+  expect(list).toContain("New title");
+});
+
+test("the ticket page has an edit form filled with the current values", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=Fix+login&description=Steps");
+
+  const html = await (await app.request("/tickets/ABC-1")).text();
+  expect(html).toContain('action="/tickets/ABC-1"');
+  expect(html).toContain('value="Fix login"');
+  expect(html).toContain(">Steps</textarea>");
+});
+
+test("an empty title is rejected and the old one stays", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=Old+title&description=old+desc");
+
+  const res = await postEdit(app, "ABC-1", "title=%20%20&description=typed+desc");
+  expect(res.status).toBe(400);
+  const body = await res.text();
+  expect(body).toContain("Title is required.");
+  expect(body).toContain("typed desc");
+
+  const html = await (await app.request("/tickets/ABC-1")).text();
+  expect(html).toContain("Old title");
+  expect(html).toContain("old desc");
+  expect(html).not.toContain("typed desc");
+  expect(await (await app.request("/projects/ABC")).text()).toContain("Old title");
+});
+
+test("an edited ticket keeps its number", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=One");
+  await postTicket(app, "ABC", "title=Two");
+  await postEdit(app, "ABC-1", "title=Edited&description=");
+
+  const first = await app.request("/tickets/ABC-1");
+  expect(first.status).toBe(200);
+  expect(await first.text()).toContain("Edited");
+  expect(await (await app.request("/tickets/ABC-2")).text()).toContain("Two");
+  await postTicket(app, "ABC", "title=Three");
+  expect((await app.request("/tickets/ABC-3")).status).toBe(200);
+  const list = await (await app.request("/projects/ABC")).text();
+  expect(list.match(/>ABC-1</g)).toHaveLength(1);
+  expect(list).toContain("Edited");
+});
+
+test.each(["ABC-99", "nope"])("editing ticket %s is a 404", async (ref) => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  expect((await postEdit(app, ref, "title=x")).status).toBe(404);
+});
+
+test("an edited title is escaped", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=T");
+  await postEdit(app, "ABC-1", "title=%3Cscript%3E&description=");
+
+  const html = await (await app.request("/tickets/ABC-1")).text();
+  expect(html).toContain("&lt;script&gt;");
+  expect(html).not.toContain("<script>");
+});
