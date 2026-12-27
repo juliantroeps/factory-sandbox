@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
+export const STATUSES = ["Backlog", "Todo", "In Progress", "Done"] as const;
+export type Status = (typeof STATUSES)[number];
+
 export type Ticket = {
   id: number;
   projectId: number;
@@ -8,6 +11,7 @@ export type Ticket = {
   description: string;
   /** The `KEY-N` reference. */
   key: string;
+  status: Status;
 };
 
 export const validateTicket = (input: { title: string }): string | null =>
@@ -26,7 +30,7 @@ export const createTicket = (
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
        where t.project_id = ? order by t.number`,
@@ -41,7 +45,7 @@ export const getTicketByRef = (db: DatabaseSync, ref: string): Ticket | undefine
   if (!m) return undefined;
   return db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
        where p.key = ? and t.number = ?`,

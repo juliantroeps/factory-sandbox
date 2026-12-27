@@ -1,5 +1,6 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createApp } from "../src/app";
@@ -193,4 +194,43 @@ test("ticket descriptions are escaped", async () => {
   const html = await (await app.request("/tickets/ABC-1")).text();
   expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
   expect(html).not.toContain("<b>bold</b>");
+});
+
+const column = (html: string, status: string) => {
+  const sections = html.match(/<section>[\s\S]*?<\/section>/g) ?? [];
+  const found = sections.find((s) => s.includes(`<h2>${status}</h2>`));
+  if (!found) throw new Error(`no column ${status}`);
+  return found;
+};
+
+test("a new ticket is in the Backlog column of the board", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=First");
+
+  const html = await (await app.request("/projects/ABC")).text();
+  const heads = ["Backlog", "Todo", "In Progress", "Done"].map((s) => html.indexOf(`<h2>${s}</h2>`));
+  expect(heads.every((i) => i >= 0)).toBe(true);
+  expect([...heads].sort((a, b) => a - b)).toEqual(heads);
+  expect(column(html, "Backlog")).toContain("ABC-1");
+  for (const s of ["Todo", "In Progress", "Done"]) expect(column(html, s)).not.toContain("ABC-1");
+});
+
+test("a database made before statuses existed opens with tickets in Backlog", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "db-")), "old.db");
+  const old = new DatabaseSync(path);
+  old.exec(`
+    create table projects (id integer primary key, name text not null, key text not null unique, created_at text not null default current_timestamp);
+    create table tickets (id integer primary key, project_id integer not null references projects(id), number integer not null, title text not null, description text not null default '', created_at text not null default current_timestamp, unique (project_id, number));
+    insert into projects (name, key) values ('Alpha', 'ABC');
+    insert into tickets (project_id, number, title) values (1, 1, 'Old one');
+  `);
+  old.close();
+
+  const app = createApp({ db: openDb(path), uploadDir: mkdtempSync(join(tmpdir(), "uploads-")) });
+  const html = await (await app.request("/projects/ABC")).text();
+  expect(column(html, "Backlog")).toContain("ABC-1");
+  expect((await app.request("/tickets/ABC-1")).status).toBe(200);
+  await postTicket(app, "ABC", "title=New");
+  expect(column(await (await app.request("/projects/ABC")).text(), "Backlog")).toContain("ABC-2");
 });

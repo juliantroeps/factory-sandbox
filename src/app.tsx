@@ -8,7 +8,14 @@ import {
   type Project,
   validateProject,
 } from "./projects";
-import { createTicket, getTicketByRef, listTickets, type Ticket, validateTicket } from "./tickets";
+import {
+  createTicket,
+  getTicketByRef,
+  listTickets,
+  STATUSES,
+  type Ticket,
+  validateTicket,
+} from "./tickets";
 
 export type AppDeps = {
   db: DatabaseSync;
@@ -63,17 +70,21 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
     <h1>
       {project.name} ({project.key})
     </h1>
-    {tickets.length === 0 ? (
-      <p>No tickets yet.</p>
-    ) : (
-      <ul>
-        {tickets.map((t) => (
-          <li>
-            <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
-          </li>
-        ))}
-      </ul>
-    )}
+    {tickets.length === 0 ? <p>No tickets yet.</p> : null}
+    {STATUSES.map((status) => (
+      <section>
+        <h2>{status}</h2>
+        <ul>
+          {tickets
+            .filter((t) => t.status === status)
+            .map((t) => (
+              <li>
+                <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
+              </li>
+            ))}
+        </ul>
+      </section>
+    ))}
     {error ? <p role="alert">{error}</p> : null}
     <form method="post" action={`/projects/${project.key}/tickets`}>
       <label>
