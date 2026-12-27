@@ -5,7 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 const schema = `
   pragma foreign_keys = on;
   create table if not exists projects (id integer primary key, name text not null, key text not null unique, created_at text not null default current_timestamp);
+<<<<<<< HEAD
   create table if not exists tickets (id integer primary key, project_id integer not null references projects(id), number integer not null, title text not null, description text not null default '', status text not null default 'Backlog', priority text, created_at text not null default current_timestamp, unique (project_id, number));
+=======
+  create table if not exists tickets (id integer primary key, project_id integer not null references projects(id), number integer not null, title text not null, description text not null default '', created_at text not null default current_timestamp, unique (project_id, number));
+  create table if not exists attachments (id integer primary key, ticket_id integer not null references tickets(id), name text not null, stored_name text not null unique, size integer not null, created_at text not null default current_timestamp);
+>>>>>>> origin/main
 `;
 
 /** Opens the database at `path` (`:memory:` in tests) and applies the schema. */
