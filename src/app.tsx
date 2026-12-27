@@ -21,7 +21,22 @@ import {
   type Project,
   validateProject,
 } from "./projects";
-import { createTicket, getTicketByRef, listTickets, type Ticket, validateTicket } from "./tickets";
+import {
+  createTicket,
+  getTicketByRef,
+  listTickets,
+  PRIORITIES,
+  type Priority,
+  setTicketPriority,
+  setTicketStatus,
+  STATUSES,
+  type Status,
+  type Ticket,
+  updateTicket,
+  validatePriority,
+  validateStatus,
+  validateTicket,
+} from "./tickets";
 
 export type AppDeps = {
   db: DatabaseSync;
@@ -76,17 +91,22 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
     <h1>
       {project.name} ({project.key})
     </h1>
-    {tickets.length === 0 ? (
-      <p>No tickets yet.</p>
-    ) : (
-      <ul>
-        {tickets.map((t) => (
-          <li>
-            <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
-          </li>
-        ))}
-      </ul>
-    )}
+    {tickets.length === 0 ? <p>No tickets yet.</p> : null}
+    {STATUSES.map((status) => (
+      <section>
+        <h2>{status}</h2>
+        <ul>
+          {tickets
+            .filter((t) => t.status === status)
+            .map((t) => (
+              <li>
+                <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
+                {t.priority ? <> <span>{t.priority}</span></> : null}
+              </li>
+            ))}
+        </ul>
+      </section>
+    ))}
     {error ? <p role="alert">{error}</p> : null}
     <form method="post" action={`/projects/${project.key}/tickets`}>
       <label>
@@ -100,15 +120,14 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
   </Layout>
 );
 
-const TicketPage = ({
-  ticket,
-  attachments,
-  error,
-}: {
+type TicketPageProps = {
   ticket: Ticket;
   attachments: Attachment[];
   error?: string;
-}) => {
+  values?: { title: string; description: string };
+};
+
+const TicketPage = ({ ticket, attachments, error, values }: TicketPageProps) => {
   const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
@@ -118,7 +137,49 @@ const TicketPage = ({
       <h1>
         {ticket.key} {ticket.title}
       </h1>
+      <p>Status: {ticket.status}</p>
+      <p>Priority: {ticket.priority ?? "none"}</p>
       <p>{ticket.description}</p>
+      {error ? <p role="alert">{error}</p> : null}
+      <form method="post" action={`/tickets/${ticket.key}`}>
+        <label>
+          Title <input name="title" value={values?.title ?? ticket.title} />
+        </label>
+        <label>
+          Description{" "}
+          <textarea name="description">{values?.description ?? ticket.description}</textarea>
+        </label>
+        <button type="submit">Save</button>
+      </form>
+      <form method="post" action={`/tickets/${ticket.key}/status`}>
+        <label>
+          Status
+          <select name="status">
+            {STATUSES.map((s) => (
+              <option value={s} selected={s === ticket.status}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit">Set status</button>
+      </form>
+      <form method="post" action={`/tickets/${ticket.key}/priority`}>
+        <label>
+          Priority
+          <select name="priority">
+            <option value="" selected={ticket.priority === null}>
+              None
+            </option>
+            {PRIORITIES.map((p) => (
+              <option value={p} selected={p === ticket.priority}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit">Set priority</button>
+      </form>
       <h2>Attachments</h2>
       {attachments.length === 0 ? (
         <p>No attachments yet.</p>
@@ -131,7 +192,6 @@ const TicketPage = ({
           ))}
         </ul>
       )}
-      {error ? <p role="alert">{error}</p> : null}
       <form
         method="post"
         action={`/tickets/${ticket.key}/attachments`}
@@ -256,6 +316,69 @@ export const createApp = (deps: AppDeps) => {
       "X-Content-Type-Options": "nosniff",
       "Content-Length": String(bytes.length),
     });
+  });
+
+  app.post("/tickets/:ref/status", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    const status = String(body.status ?? "").trim();
+    const error = validateStatus(status);
+    if (error) {
+      return c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={error}
+        />,
+        400,
+      );
+    }
+    setTicketStatus(deps.db, ticket.id, status as Status);
+    return c.redirect(`/tickets/${ticket.key}`, 303);
+  });
+
+  app.post("/tickets/:ref/priority", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    // A missing field is invalid; only an explicit empty value means "none".
+    const value = typeof body.priority === "string" ? body.priority.trim() : "?";
+    const error = validatePriority(value);
+    if (error) {
+      return c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={error}
+        />,
+        400,
+      );
+    }
+    setTicketPriority(deps.db, ticket.id, value === "" ? null : (value as Priority));
+    return c.redirect(`/tickets/${ticket.key}`, 303);
+  });
+
+  app.post("/tickets/:ref", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    const title = String(body.title ?? "").trim();
+    const description = String(body.description ?? "").trim();
+    const error = validateTicket({ title });
+    if (error) {
+      return c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={error}
+          values={{ title, description }}
+        />,
+        400,
+      );
+    }
+    updateTicket(deps.db, ticket.id, { title, description });
+    return c.redirect(`/tickets/${ticket.key}`, 303);
   });
 
   return app;

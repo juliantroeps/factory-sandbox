@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 
+export const STATUSES = ["Backlog", "Todo", "In Progress", "Done"] as const;
+export type Status = (typeof STATUSES)[number];
+
+export const PRIORITIES = ["Urgent", "High", "Medium", "Low"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export type Ticket = {
   id: number;
   projectId: number;
@@ -8,6 +14,9 @@ export type Ticket = {
   description: string;
   /** The `KEY-N` reference. */
   key: string;
+  status: Status;
+  /** `null` means no priority. */
+  priority: Priority | null;
 };
 
 export const validateTicket = (input: { title: string }): string | null =>
@@ -23,16 +32,49 @@ export const createTicket = (
   ).run(projectId, input.title, input.description, projectId);
 };
 
+export const validateStatus = (value: string): string | null =>
+  (STATUSES as readonly string[]).includes(value)
+    ? null
+    : `Status must be ${STATUSES.slice(0, -1).join(", ")} or ${STATUSES[STATUSES.length - 1]}.`;
+
+export const setTicketStatus = (db: DatabaseSync, id: number, status: Status) => {
+  db.prepare("update tickets set status = ? where id = ?").run(status, id);
+};
+
+/** `""` means no priority. */
+export const validatePriority = (value: string): string | null =>
+  value === "" || (PRIORITIES as readonly string[]).includes(value)
+    ? null
+    : `Priority must be ${PRIORITIES.slice(0, -1).join(", ")}, ${PRIORITIES[PRIORITIES.length - 1]} or none.`;
+
+export const setTicketPriority = (db: DatabaseSync, id: number, priority: Priority | null) => {
+  db.prepare("update tickets set priority = ? where id = ?").run(priority, id);
+};
+
+export const updateTicket = (
+  db: DatabaseSync,
+  id: number,
+  input: { title: string; description: string },
+) => {
+  db.prepare("update tickets set title = ?, description = ? where id = ?").run(
+    input.title,
+    input.description,
+    id,
+  );
+};
+
+/** SQL rank: Urgent first; null and unknown values last. */
+const PRIORITY_RANK = `case t.priority ${PRIORITIES.map((p, i) => `when '${p}' then ${i}`).join(" ")} else ${PRIORITIES.length} end`;
+
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status, t.priority,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
-       where t.project_id = ? order by t.number`,
+       where t.project_id = ? order by ${PRIORITY_RANK}, t.number`,
     )
     .all(projectId) as Ticket[];
-
 
 const REF = /^([A-Z]{2,6})-([1-9][0-9]*)$/;
 
@@ -41,7 +83,7 @@ export const getTicketByRef = (db: DatabaseSync, ref: string): Ticket | undefine
   if (!m) return undefined;
   return db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status, t.priority,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
        where p.key = ? and t.number = ?`,
