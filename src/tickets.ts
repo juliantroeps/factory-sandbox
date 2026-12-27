@@ -27,6 +27,15 @@ export const createTicket = (
   ).run(projectId, input.title, input.description, projectId);
 };
 
+export const validateStatus = (value: string): string | null =>
+  (STATUSES as readonly string[]).includes(value)
+    ? null
+    : `Status must be ${STATUSES.slice(0, -1).join(", ")} or ${STATUSES[STATUSES.length - 1]}.`;
+
+export const setTicketStatus = (db: DatabaseSync, id: number, status: Status) => {
+  db.prepare("update tickets set status = ? where id = ?").run(status, id);
+};
+
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(

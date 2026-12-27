@@ -12,8 +12,11 @@ import {
   createTicket,
   getTicketByRef,
   listTickets,
+  setTicketStatus,
   STATUSES,
+  type Status,
   type Ticket,
+  validateStatus,
   validateTicket,
 } from "./tickets";
 
@@ -98,7 +101,7 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
   </Layout>
 );
 
-const TicketPage = ({ ticket }: { ticket: Ticket }) => {
+const TicketPage = ({ ticket, error }: { ticket: Ticket; error?: string }) => {
   const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
@@ -108,7 +111,22 @@ const TicketPage = ({ ticket }: { ticket: Ticket }) => {
       <h1>
         {ticket.key} {ticket.title}
       </h1>
+      <p>Status: {ticket.status}</p>
       <p>{ticket.description}</p>
+      {error ? <p role="alert">{error}</p> : null}
+      <form method="post" action={`/tickets/${ticket.key}/status`}>
+        <label>
+          Status
+          <select name="status">
+            {STATUSES.map((s) => (
+              <option value={s} selected={s === ticket.status}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit">Set status</button>
+      </form>
     </Layout>
   );
 };
@@ -166,6 +184,17 @@ export const createApp = (deps: AppDeps) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
     return c.html(<TicketPage ticket={ticket} />);
+  });
+
+  app.post("/tickets/:ref/status", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    const status = String(body.status ?? "").trim();
+    const error = validateStatus(status);
+    if (error) return c.html(<TicketPage ticket={ticket} error={error} />, 400);
+    setTicketStatus(deps.db, ticket.id, status as Status);
+    return c.redirect(`/tickets/${ticket.key}`, 303);
   });
 
   return app;
