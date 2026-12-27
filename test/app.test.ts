@@ -196,7 +196,6 @@ test("ticket descriptions are escaped", async () => {
   expect(html).not.toContain("<b>bold</b>");
 });
 
-<<<<<<< HEAD
 const column = (html: string, status: string) => {
   const sections = html.match(/<section>[\s\S]*?<\/section>/g) ?? [];
   const found = sections.find((s) => s.includes(`<h2>${status}</h2>`));
@@ -238,16 +237,11 @@ test("a database made before statuses existed opens with tickets in Backlog", as
 
 const postStatus = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
   app.request(`/tickets/${ref}/status`, {
-=======
-const postEdit = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
-  app.request(`/tickets/${ref}`, {
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
   });
 
-<<<<<<< HEAD
 const board = async (app: ReturnType<typeof createApp>) =>
   (await app.request("/projects/ABC")).text();
 
@@ -269,7 +263,47 @@ test("setting a status moves the ticket to that column", async () => {
 });
 
 test("tickets in different statuses show in their own columns", async () => {
-=======
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=One");
+  await postTicket(app, "ABC", "title=Two");
+  await postStatus(app, "ABC-1", "status=Done");
+
+  const html = await board(app);
+  expect(column(html, "Done")).toContain("ABC-1");
+  expect(column(html, "Done")).not.toContain("ABC-2");
+  expect(column(html, "Backlog")).toContain("ABC-2");
+  expect(column(html, "Backlog")).not.toContain("ABC-1");
+});
+
+test.each(["status=", "status=Closed", "status=done", "status=In%20progress", "other=x"])(
+  "status body %j is rejected",
+  async (body) => {
+    const app = testApp();
+    await post(app, "name=Alpha&key=ABC");
+    await postTicket(app, "ABC", "title=One");
+
+    const res = await postStatus(app, "ABC-1", body);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Status must be Backlog, Todo, In Progress or Done.");
+    expect(column(await board(app), "Backlog")).toContain("ABC-1");
+  },
+);
+
+test("setting a status on an unknown ticket is a 404", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  expect((await postStatus(app, "ABC-9", "status=Done")).status).toBe(404);
+  expect((await postStatus(app, "NOPE-1", "status=Done")).status).toBe(404);
+});
+
+const postEdit = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
+  app.request(`/tickets/${ref}`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
 test("a saved edit shows on the ticket page and in the list", async () => {
   const app = testApp();
   await post(app, "name=Alpha&key=ABC");
@@ -318,41 +352,10 @@ test("an empty title is rejected and the old one stays", async () => {
 });
 
 test("an edited ticket keeps its number", async () => {
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
   const app = testApp();
   await post(app, "name=Alpha&key=ABC");
   await postTicket(app, "ABC", "title=One");
   await postTicket(app, "ABC", "title=Two");
-<<<<<<< HEAD
-  await postStatus(app, "ABC-1", "status=Done");
-
-  const html = await board(app);
-  expect(column(html, "Done")).toContain("ABC-1");
-  expect(column(html, "Done")).not.toContain("ABC-2");
-  expect(column(html, "Backlog")).toContain("ABC-2");
-  expect(column(html, "Backlog")).not.toContain("ABC-1");
-});
-
-test.each(["status=", "status=Closed", "status=done", "status=In%20progress", "other=x"])(
-  "status body %j is rejected",
-  async (body) => {
-    const app = testApp();
-    await post(app, "name=Alpha&key=ABC");
-    await postTicket(app, "ABC", "title=One");
-
-    const res = await postStatus(app, "ABC-1", body);
-    expect(res.status).toBe(400);
-    expect(await res.text()).toContain("Status must be Backlog, Todo, In Progress or Done.");
-    expect(column(await board(app), "Backlog")).toContain("ABC-1");
-  },
-);
-
-test("setting a status on an unknown ticket is a 404", async () => {
-  const app = testApp();
-  await post(app, "name=Alpha&key=ABC");
-  expect((await postStatus(app, "ABC-9", "status=Done")).status).toBe(404);
-  expect((await postStatus(app, "NOPE-1", "status=Done")).status).toBe(404);
-=======
   await postEdit(app, "ABC-1", "title=Edited&description=");
 
   const first = await app.request("/tickets/ABC-1");
@@ -381,5 +384,25 @@ test("an edited title is escaped", async () => {
   const html = await (await app.request("/tickets/ABC-1")).text();
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
+});
+
+test("saving an edit keeps the ticket's status", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=First");
+  await postStatus(app, "ABC-1", "status=In+Progress");
+
+  const res = await postEdit(app, "ABC-1", "title=Renamed&description=d");
+  expect(res.status).toBe(303);
+
+  const html = await board(app);
+  expect(column(html, "In Progress")).toContain("ABC-1");
+  expect(column(html, "In Progress")).toContain("Renamed");
+  for (const s of ["Backlog", "Todo", "Done"]) expect(column(html, s)).not.toContain("ABC-1");
+  const page = await (await app.request("/tickets/ABC-1")).text();
+  expect(page).toContain("Status: In Progress");
+  expect(page).toMatch(/<option value="In Progress" selected(="")?>/);
+
+  expect((await postEdit(app, "ABC-1", "title=%20")).status).toBe(400);
+  expect(column(await board(app), "In Progress")).toContain("ABC-1");
 });

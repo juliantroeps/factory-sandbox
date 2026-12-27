@@ -12,16 +12,12 @@ import {
   createTicket,
   getTicketByRef,
   listTickets,
-<<<<<<< HEAD
   setTicketStatus,
   STATUSES,
   type Status,
   type Ticket,
-  validateStatus,
-=======
-  type Ticket,
   updateTicket,
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
+  validateStatus,
   validateTicket,
 } from "./tickets";
 
@@ -106,9 +102,6 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
   </Layout>
 );
 
-<<<<<<< HEAD
-const TicketPage = ({ ticket, error }: { ticket: Ticket; error?: string }) => {
-=======
 type TicketPageProps = {
   ticket: Ticket;
   error?: string;
@@ -116,7 +109,6 @@ type TicketPageProps = {
 };
 
 const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
   const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
@@ -129,7 +121,16 @@ const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
       <p>Status: {ticket.status}</p>
       <p>{ticket.description}</p>
       {error ? <p role="alert">{error}</p> : null}
-<<<<<<< HEAD
+      <form method="post" action={`/tickets/${ticket.key}`}>
+        <label>
+          Title <input name="title" value={values?.title ?? ticket.title} />
+        </label>
+        <label>
+          Description{" "}
+          <textarea name="description">{values?.description ?? ticket.description}</textarea>
+        </label>
+        <button type="submit">Save</button>
+      </form>
       <form method="post" action={`/tickets/${ticket.key}/status`}>
         <label>
           Status
@@ -142,17 +143,6 @@ const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
           </select>
         </label>
         <button type="submit">Set status</button>
-=======
-      <form method="post" action={`/tickets/${ticket.key}`}>
-        <label>
-          Title <input name="title" value={values?.title ?? ticket.title} />
-        </label>
-        <label>
-          Description{" "}
-          <textarea name="description">{values?.description ?? ticket.description}</textarea>
-        </label>
-        <button type="submit">Save</button>
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
       </form>
     </Layout>
   );
@@ -213,7 +203,6 @@ export const createApp = (deps: AppDeps) => {
     return c.html(<TicketPage ticket={ticket} />);
   });
 
-<<<<<<< HEAD
   app.post("/tickets/:ref/status", async (c) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
@@ -222,7 +211,9 @@ export const createApp = (deps: AppDeps) => {
     const error = validateStatus(status);
     if (error) return c.html(<TicketPage ticket={ticket} error={error} />, 400);
     setTicketStatus(deps.db, ticket.id, status as Status);
-=======
+    return c.redirect(`/tickets/${ticket.key}`, 303);
+  });
+
   app.post("/tickets/:ref", async (c) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
@@ -237,7 +228,6 @@ export const createApp = (deps: AppDeps) => {
       );
     }
     updateTicket(deps.db, ticket.id, { title, description });
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
     return c.redirect(`/tickets/${ticket.key}`, 303);
   });
 

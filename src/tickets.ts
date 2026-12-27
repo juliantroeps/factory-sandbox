@@ -27,7 +27,6 @@ export const createTicket = (
   ).run(projectId, input.title, input.description, projectId);
 };
 
-<<<<<<< HEAD
 export const validateStatus = (value: string): string | null =>
   (STATUSES as readonly string[]).includes(value)
     ? null
@@ -35,7 +34,8 @@ export const validateStatus = (value: string): string | null =>
 
 export const setTicketStatus = (db: DatabaseSync, id: number, status: Status) => {
   db.prepare("update tickets set status = ? where id = ?").run(status, id);
-=======
+};
+
 export const updateTicket = (
   db: DatabaseSync,
   id: number,
@@ -46,7 +46,6 @@ export const updateTicket = (
     input.description,
     id,
   );
->>>>>>> origin/feat/SBX-70-plan-work-on-a-board
 };
 
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
