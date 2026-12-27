@@ -257,9 +257,9 @@ test("setting a status moves the ticket to that column", async () => {
   const html = await board(app);
   expect(column(html, "In Progress")).toContain("ABC-1");
   for (const s of ["Backlog", "Todo", "Done"]) expect(column(html, s)).not.toContain("ABC-1");
-  expect(await (await app.request("/tickets/ABC-1")).text()).toContain(
-    '<option value="In Progress" selected>',
-  );
+  const page = await (await app.request("/tickets/ABC-1")).text();
+  expect(page).toMatch(/<option value="In Progress" selected(="")?>/);
+  for (const s of ["Backlog", "Todo", "Done"]) expect(page).toContain(`<option value="${s}">`);
 });
 
 test("tickets in different statuses show in their own columns", async () => {
