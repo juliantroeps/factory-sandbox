@@ -23,6 +23,18 @@ export const createTicket = (
   ).run(projectId, input.title, input.description, projectId);
 };
 
+export const updateTicket = (
+  db: DatabaseSync,
+  id: number,
+  input: { title: string; description: string },
+) => {
+  db.prepare("update tickets set title = ?, description = ? where id = ?").run(
+    input.title,
+    input.description,
+    id,
+  );
+};
+
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(

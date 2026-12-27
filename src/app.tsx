@@ -8,7 +8,14 @@ import {
   type Project,
   validateProject,
 } from "./projects";
-import { createTicket, getTicketByRef, listTickets, type Ticket, validateTicket } from "./tickets";
+import {
+  createTicket,
+  getTicketByRef,
+  listTickets,
+  type Ticket,
+  updateTicket,
+  validateTicket,
+} from "./tickets";
 
 export type AppDeps = {
   db: DatabaseSync;
@@ -87,7 +94,13 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
   </Layout>
 );
 
-const TicketPage = ({ ticket }: { ticket: Ticket }) => {
+type TicketPageProps = {
+  ticket: Ticket;
+  error?: string;
+  values?: { title: string; description: string };
+};
+
+const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
   const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
@@ -98,6 +111,17 @@ const TicketPage = ({ ticket }: { ticket: Ticket }) => {
         {ticket.key} {ticket.title}
       </h1>
       <p>{ticket.description}</p>
+      {error ? <p role="alert">{error}</p> : null}
+      <form method="post" action={`/tickets/${ticket.key}`}>
+        <label>
+          Title <input name="title" value={values?.title ?? ticket.title} />
+        </label>
+        <label>
+          Description{" "}
+          <textarea name="description">{values?.description ?? ticket.description}</textarea>
+        </label>
+        <button type="submit">Save</button>
+      </form>
     </Layout>
   );
 };
@@ -155,6 +179,23 @@ export const createApp = (deps: AppDeps) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
     return c.html(<TicketPage ticket={ticket} />);
+  });
+
+  app.post("/tickets/:ref", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    const title = String(body.title ?? "").trim();
+    const description = String(body.description ?? "").trim();
+    const error = validateTicket({ title });
+    if (error) {
+      return c.html(
+        <TicketPage ticket={ticket} error={error} values={{ title, description }} />,
+        400,
+      );
+    }
+    updateTicket(deps.db, ticket.id, { title, description });
+    return c.redirect(`/tickets/${ticket.key}`, 303);
   });
 
   return app;
