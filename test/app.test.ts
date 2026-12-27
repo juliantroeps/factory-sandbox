@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -193,4 +193,145 @@ test("ticket descriptions are escaped", async () => {
   const html = await (await app.request("/tickets/ABC-1")).text();
   expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
   expect(html).not.toContain("<b>bold</b>");
+});
+
+// --- attachments ---
+
+const appWithDir = () => {
+  const uploadDir = mkdtempSync(join(tmpdir(), "uploads-"));
+  return { app: createApp({ db: openDb(":memory:"), uploadDir }), uploadDir };
+};
+
+const upload = (app: ReturnType<typeof createApp>, ref: string, file?: File) => {
+  const form = new FormData();
+  if (file) form.set("file", file);
+  return app.request(`/tickets/${ref}/attachments`, { method: "POST", body: form });
+};
+
+const withTicket = async () => {
+  const ctx = appWithDir();
+  await post(ctx.app, "name=Alpha&key=ABC");
+  await postTicket(ctx.app, "ABC", "title=One");
+  return ctx;
+};
+
+test("an uploaded file is listed and downloads with the same bytes", async () => {
+  const { app } = await withTicket();
+  const bytes = new Uint8Array([0, 1, 2, 255, 254, 0, 10, 13]);
+  const res = await upload(app, "ABC-1", new File([bytes], "log.bin"));
+
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/tickets/ABC-1");
+  const html = await (await app.request("/tickets/ABC-1")).text();
+  expect(html).toContain("log.bin");
+  expect(html).toContain('href="/tickets/ABC-1/attachments/1"');
+  const dl = await app.request("/tickets/ABC-1/attachments/1");
+  expect(dl.status).toBe(200);
+  expect(new Uint8Array(await dl.arrayBuffer())).toEqual(bytes);
+});
+
+test("a file name like ../../x stays inside the upload folder", async () => {
+  const { app, uploadDir } = await withTicket();
+  await upload(app, "ABC-1", new File(["data"], "../../x"));
+
+  expect(existsSync(join(uploadDir, "../../x"))).toBe(false);
+  const entries = readdirSync(uploadDir);
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).not.toBe("x");
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("../../x");
+  const dl = await app.request("/tickets/ABC-1/attachments/1");
+  expect(await dl.text()).toBe("data");
+});
+
+test("an uploaded HTML file is downloaded, not rendered", async () => {
+  const { app } = await withTicket();
+  await upload(app, "ABC-1", new File(["<script>alert(1)</script>"], "page.html", { type: "text/html" }));
+
+  const dl = await app.request("/tickets/ABC-1/attachments/1");
+  expect(dl.headers.get("content-type")).toBe("application/octet-stream");
+  expect(dl.headers.get("content-disposition")).toMatch(/^attachment/);
+  expect(dl.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(await (await app.request("/tickets/ABC-1")).text()).not.toContain("<script>");
+});
+
+test("a download whose stored file is missing on disk is a 404", async () => {
+  const { app, uploadDir } = await withTicket();
+  expect((await upload(app, "ABC-1", new File(["data"], "a.txt"))).status).toBe(303);
+  rmSync(join(uploadDir, readdirSync(uploadDir)[0] ?? ""));
+
+  expect((await app.request("/tickets/ABC-1/attachments/1")).status).toBe(404);
+});
+
+test("odd file names give a single-line content-disposition", async () => {
+  const { app } = await withTicket();
+  await upload(app, "ABC-1", new File(["x"], 'a"b\r\nSet-Cookie: x=1é.txt'));
+
+  const header = (await app.request("/tickets/ABC-1/attachments/1")).headers.get("content-disposition");
+  expect(header).toMatch(/^attachment; filename="[^\r\n]*"; filename\*=UTF-8''[^\r\n]*$/);
+  expect(header).not.toContain("\n");
+});
+
+test("an empty file is rejected", async () => {
+  const { app, uploadDir } = await withTicket();
+  const res = await upload(app, "ABC-1", new File([], "empty.txt"));
+
+  expect(res.status).toBe(400);
+  expect(await res.text()).toContain("The file is empty.");
+  expect(readdirSync(uploadDir)).toHaveLength(0);
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("No attachments yet.");
+});
+
+const MAX = 10 * 1024 * 1024;
+
+test("a file over 10 MB is rejected with a message", async () => {
+  const { app, uploadDir } = await withTicket();
+  const res = await upload(app, "ABC-1", new File([new Uint8Array(MAX + 1)], "big.bin"));
+
+  expect(res.status).toBe(413);
+  expect(await res.text()).toContain("File must be 10 MB or smaller.");
+  expect(readdirSync(uploadDir)).toHaveLength(0);
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("No attachments yet.");
+});
+
+test("a file of exactly 10 MB is accepted", async () => {
+  const { app } = await withTicket();
+  const res = await upload(app, "ABC-1", new File([new Uint8Array(MAX)], "max.bin"));
+
+  expect(res.status).toBe(303);
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("max.bin");
+});
+
+test("a request body far over the limit is cut off with the message", async () => {
+  const { app, uploadDir } = await withTicket();
+  const res = await upload(app, "ABC-1", new File([new Uint8Array(MAX + 1024 * 1024)], "huge.bin"));
+
+  expect(res.status).toBe(413);
+  expect(await res.text()).toContain("File must be 10 MB or smaller.");
+  expect(readdirSync(uploadDir)).toHaveLength(0);
+});
+
+test("an upload without a file is rejected", async () => {
+  const { app } = await withTicket();
+  const res = await upload(app, "ABC-1");
+
+  expect(res.status).toBe(400);
+  expect(await res.text()).toContain("Choose a file to upload.");
+});
+
+test("attachment routes 404 for unknown tickets and attachments", async () => {
+  const { app } = await withTicket();
+  await post(app, "name=Xyz&key=XYZ");
+  await postTicket(app, "XYZ", "title=Other");
+  await upload(app, "ABC-1", new File(["x"], "a.txt"));
+
+  expect((await upload(app, "ABC-9", new File(["x"], "a.txt"))).status).toBe(404);
+  expect((await app.request("/tickets/ABC-9/attachments/1")).status).toBe(404);
+  expect((await app.request("/tickets/XYZ-1/attachments/1")).status).toBe(404);
+  expect((await app.request("/tickets/ABC-1/attachments/99")).status).toBe(404);
+  expect((await app.request("/tickets/ABC-1/attachments/abc")).status).toBe(404);
+});
+
+test("a ticket without files says so", async () => {
+  const { app } = await withTicket();
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("No attachments yet.");
 });

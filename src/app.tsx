@@ -1,5 +1,18 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import {
+  type Attachment,
+  contentDisposition,
+  getAttachment,
+  listAttachments,
+  MAX_ATTACHMENT_BYTES,
+  storeAttachment,
+  TOO_LARGE_MESSAGE,
+  validateAttachment,
+} from "./attachments";
 import { Layout } from "./layout";
 import {
   createProject,
@@ -87,7 +100,15 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
   </Layout>
 );
 
-const TicketPage = ({ ticket }: { ticket: Ticket }) => {
+const TicketPage = ({
+  ticket,
+  attachments,
+  error,
+}: {
+  ticket: Ticket;
+  attachments: Attachment[];
+  error?: string;
+}) => {
   const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
@@ -98,6 +119,27 @@ const TicketPage = ({ ticket }: { ticket: Ticket }) => {
         {ticket.key} {ticket.title}
       </h1>
       <p>{ticket.description}</p>
+      <h2>Attachments</h2>
+      {attachments.length === 0 ? (
+        <p>No attachments yet.</p>
+      ) : (
+        <ul>
+          {attachments.map((a) => (
+            <li>
+              <a href={`/tickets/${ticket.key}/attachments/${a.id}`}>{a.name}</a> ({a.size} bytes)
+            </li>
+          ))}
+        </ul>
+      )}
+      {error ? <p role="alert">{error}</p> : null}
+      <form
+        method="post"
+        action={`/tickets/${ticket.key}/attachments`}
+        enctype="multipart/form-data"
+      >
+        <input type="file" name="file" />
+        <button type="submit">Upload</button>
+      </form>
     </Layout>
   );
 };
@@ -154,7 +196,66 @@ export const createApp = (deps: AppDeps) => {
   app.get("/tickets/:ref", (c) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
-    return c.html(<TicketPage ticket={ticket} />);
+    return c.html(<TicketPage ticket={ticket} attachments={listAttachments(deps.db, ticket.id)} />);
+  });
+
+  const uploadLimit = bodyLimit({
+    maxSize: MAX_ATTACHMENT_BYTES + 64 * 1024,
+    onError: (c) => {
+      const ticket = getTicketByRef(deps.db, c.req.param("ref") ?? "");
+      if (!ticket) return c.notFound();
+      return c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={TOO_LARGE_MESSAGE}
+        />,
+        413,
+      );
+    },
+  });
+
+  app.post("/tickets/:ref/attachments", uploadLimit, async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    const file = body.file;
+    const page = (error: string, status: 400 | 413 = 400) =>
+      c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={error}
+        />,
+        status,
+      );
+    if (!(file instanceof File) || file.name === "") return page("Choose a file to upload.");
+    const invalid = validateAttachment(file);
+    if (invalid) return page(invalid.message, invalid.status);
+    await storeAttachment(deps.db, deps.uploadDir, ticket.id, file);
+    return c.redirect(`/tickets/${ticket.key}`, 303);
+  });
+
+  app.get("/tickets/:ref/attachments/:id", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const idParam = c.req.param("id");
+    if (!/^[1-9][0-9]*$/.test(idParam)) return c.notFound();
+    const attachment = getAttachment(deps.db, ticket.id, Number(idParam));
+    if (!attachment) return c.notFound();
+    let bytes: Buffer<ArrayBuffer>;
+    try {
+      bytes = await readFile(join(deps.uploadDir, attachment.storedName));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return c.notFound();
+      throw err;
+    }
+    return c.body(bytes, 200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": contentDisposition(attachment.name),
+      "X-Content-Type-Options": "nosniff",
+      "Content-Length": String(bytes.length),
+    });
   });
 
   return app;
