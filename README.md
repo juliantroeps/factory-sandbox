@@ -2,6 +2,8 @@
 
 A small single-user ticket tracker: projects with keys, `KEY-N` tickets on a board, priority and file attachments. It is the target repo for factory e2e runs.
 
+The words used for projects, tickets, statuses and priorities are in [CONTEXT.md](CONTEXT.md).
+
 ## Stack
 
 TypeScript, Hono with server-rendered JSX, `node:sqlite`, uploads on disk, pnpm, Vitest. No auth, so it listens on loopback only.
