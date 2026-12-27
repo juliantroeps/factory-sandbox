@@ -12,11 +12,15 @@ import {
   createTicket,
   getTicketByRef,
   listTickets,
+  PRIORITIES,
+  type Priority,
+  setTicketPriority,
   setTicketStatus,
   STATUSES,
   type Status,
   type Ticket,
   updateTicket,
+  validatePriority,
   validateStatus,
   validateTicket,
 } from "./tickets";
@@ -119,6 +123,7 @@ const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
         {ticket.key} {ticket.title}
       </h1>
       <p>Status: {ticket.status}</p>
+      <p>Priority: {ticket.priority ?? "none"}</p>
       <p>{ticket.description}</p>
       {error ? <p role="alert">{error}</p> : null}
       <form method="post" action={`/tickets/${ticket.key}`}>
@@ -143,6 +148,22 @@ const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
           </select>
         </label>
         <button type="submit">Set status</button>
+      </form>
+      <form method="post" action={`/tickets/${ticket.key}/priority`}>
+        <label>
+          Priority
+          <select name="priority">
+            <option value="" selected={ticket.priority === null}>
+              None
+            </option>
+            {PRIORITIES.map((p) => (
+              <option value={p} selected={p === ticket.priority}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit">Set priority</button>
       </form>
     </Layout>
   );
@@ -211,6 +232,18 @@ export const createApp = (deps: AppDeps) => {
     const error = validateStatus(status);
     if (error) return c.html(<TicketPage ticket={ticket} error={error} />, 400);
     setTicketStatus(deps.db, ticket.id, status as Status);
+    return c.redirect(`/tickets/${ticket.key}`, 303);
+  });
+
+  app.post("/tickets/:ref/priority", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    // A missing field is invalid; only an explicit empty value means "none".
+    const value = typeof body.priority === "string" ? body.priority.trim() : "?";
+    const error = validatePriority(value);
+    if (error) return c.html(<TicketPage ticket={ticket} error={error} />, 400);
+    setTicketPriority(deps.db, ticket.id, value === "" ? null : (value as Priority));
     return c.redirect(`/tickets/${ticket.key}`, 303);
   });
 

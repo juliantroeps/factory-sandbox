@@ -3,6 +3,9 @@ import type { DatabaseSync } from "node:sqlite";
 export const STATUSES = ["Backlog", "Todo", "In Progress", "Done"] as const;
 export type Status = (typeof STATUSES)[number];
 
+export const PRIORITIES = ["Urgent", "High", "Medium", "Low"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export type Ticket = {
   id: number;
   projectId: number;
@@ -12,6 +15,8 @@ export type Ticket = {
   /** The `KEY-N` reference. */
   key: string;
   status: Status;
+  /** `null` means no priority. */
+  priority: Priority | null;
 };
 
 export const validateTicket = (input: { title: string }): string | null =>
@@ -36,6 +41,16 @@ export const setTicketStatus = (db: DatabaseSync, id: number, status: Status) =>
   db.prepare("update tickets set status = ? where id = ?").run(status, id);
 };
 
+/** `""` means no priority. */
+export const validatePriority = (value: string): string | null =>
+  value === "" || (PRIORITIES as readonly string[]).includes(value)
+    ? null
+    : `Priority must be ${PRIORITIES.slice(0, -1).join(", ")}, ${PRIORITIES[PRIORITIES.length - 1]} or none.`;
+
+export const setTicketPriority = (db: DatabaseSync, id: number, priority: Priority | null) => {
+  db.prepare("update tickets set priority = ? where id = ?").run(priority, id);
+};
+
 export const updateTicket = (
   db: DatabaseSync,
   id: number,
@@ -51,7 +66,7 @@ export const updateTicket = (
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status, t.priority,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
        where t.project_id = ? order by t.number`,
@@ -66,7 +81,7 @@ export const getTicketByRef = (db: DatabaseSync, ref: string): Ticket | undefine
   if (!m) return undefined;
   return db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status, t.priority,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
        where p.key = ? and t.number = ?`,
