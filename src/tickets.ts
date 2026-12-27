@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
+export const STATUSES = ["Backlog", "Todo", "In Progress", "Done"] as const;
+export type Status = (typeof STATUSES)[number];
+
 export type Ticket = {
   id: number;
   projectId: number;
@@ -8,6 +11,7 @@ export type Ticket = {
   description: string;
   /** The `KEY-N` reference. */
   key: string;
+  status: Status;
 };
 
 export const validateTicket = (input: { title: string }): string | null =>
@@ -21,6 +25,15 @@ export const createTicket = (
   db.prepare(
     "insert into tickets (project_id, number, title, description) select ?, coalesce(max(number), 0) + 1, ?, ? from tickets where project_id = ?",
   ).run(projectId, input.title, input.description, projectId);
+};
+
+export const validateStatus = (value: string): string | null =>
+  (STATUSES as readonly string[]).includes(value)
+    ? null
+    : `Status must be ${STATUSES.slice(0, -1).join(", ")} or ${STATUSES[STATUSES.length - 1]}.`;
+
+export const setTicketStatus = (db: DatabaseSync, id: number, status: Status) => {
+  db.prepare("update tickets set status = ? where id = ?").run(status, id);
 };
 
 export const updateTicket = (
@@ -38,7 +51,7 @@ export const updateTicket = (
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
        where t.project_id = ? order by t.number`,
@@ -53,7 +66,7 @@ export const getTicketByRef = (db: DatabaseSync, ref: string): Ticket | undefine
   if (!m) return undefined;
   return db
     .prepare(
-      `select t.id, t.project_id as projectId, t.number, t.title, t.description,
+      `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
        where p.key = ? and t.number = ?`,

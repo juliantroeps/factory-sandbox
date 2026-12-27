@@ -1,5 +1,6 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createApp } from "../src/app";
@@ -195,6 +196,107 @@ test("ticket descriptions are escaped", async () => {
   expect(html).not.toContain("<b>bold</b>");
 });
 
+const column = (html: string, status: string) => {
+  const sections = html.match(/<section>[\s\S]*?<\/section>/g) ?? [];
+  const found = sections.find((s) => s.includes(`<h2>${status}</h2>`));
+  if (!found) throw new Error(`no column ${status}`);
+  return found;
+};
+
+test("a new ticket is in the Backlog column of the board", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=First");
+
+  const html = await (await app.request("/projects/ABC")).text();
+  const heads = ["Backlog", "Todo", "In Progress", "Done"].map((s) => html.indexOf(`<h2>${s}</h2>`));
+  expect(heads.every((i) => i >= 0)).toBe(true);
+  expect([...heads].sort((a, b) => a - b)).toEqual(heads);
+  expect(column(html, "Backlog")).toContain("ABC-1");
+  for (const s of ["Todo", "In Progress", "Done"]) expect(column(html, s)).not.toContain("ABC-1");
+});
+
+test("a database made before statuses existed opens with tickets in Backlog", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "db-")), "old.db");
+  const old = new DatabaseSync(path);
+  old.exec(`
+    create table projects (id integer primary key, name text not null, key text not null unique, created_at text not null default current_timestamp);
+    create table tickets (id integer primary key, project_id integer not null references projects(id), number integer not null, title text not null, description text not null default '', created_at text not null default current_timestamp, unique (project_id, number));
+    insert into projects (name, key) values ('Alpha', 'ABC');
+    insert into tickets (project_id, number, title) values (1, 1, 'Old one');
+  `);
+  old.close();
+
+  const app = createApp({ db: openDb(path), uploadDir: mkdtempSync(join(tmpdir(), "uploads-")) });
+  const html = await (await app.request("/projects/ABC")).text();
+  expect(column(html, "Backlog")).toContain("ABC-1");
+  expect((await app.request("/tickets/ABC-1")).status).toBe(200);
+  await postTicket(app, "ABC", "title=New");
+  expect(column(await (await app.request("/projects/ABC")).text(), "Backlog")).toContain("ABC-2");
+});
+
+const postStatus = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
+  app.request(`/tickets/${ref}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+const board = async (app: ReturnType<typeof createApp>) =>
+  (await app.request("/projects/ABC")).text();
+
+test("setting a status moves the ticket to that column", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=First");
+
+  const res = await postStatus(app, "ABC-1", "status=In+Progress");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/tickets/ABC-1");
+
+  const html = await board(app);
+  expect(column(html, "In Progress")).toContain("ABC-1");
+  for (const s of ["Backlog", "Todo", "Done"]) expect(column(html, s)).not.toContain("ABC-1");
+  const page = await (await app.request("/tickets/ABC-1")).text();
+  expect(page).toMatch(/<option value="In Progress" selected(="")?>/);
+  for (const s of ["Backlog", "Todo", "Done"]) expect(page).toContain(`<option value="${s}">`);
+});
+
+test("tickets in different statuses show in their own columns", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=One");
+  await postTicket(app, "ABC", "title=Two");
+  await postStatus(app, "ABC-1", "status=Done");
+
+  const html = await board(app);
+  expect(column(html, "Done")).toContain("ABC-1");
+  expect(column(html, "Done")).not.toContain("ABC-2");
+  expect(column(html, "Backlog")).toContain("ABC-2");
+  expect(column(html, "Backlog")).not.toContain("ABC-1");
+});
+
+test.each(["status=", "status=Closed", "status=done", "status=In%20progress", "other=x"])(
+  "status body %j is rejected",
+  async (body) => {
+    const app = testApp();
+    await post(app, "name=Alpha&key=ABC");
+    await postTicket(app, "ABC", "title=One");
+
+    const res = await postStatus(app, "ABC-1", body);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Status must be Backlog, Todo, In Progress or Done.");
+    expect(column(await board(app), "Backlog")).toContain("ABC-1");
+  },
+);
+
+test("setting a status on an unknown ticket is a 404", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  expect((await postStatus(app, "ABC-9", "status=Done")).status).toBe(404);
+  expect((await postStatus(app, "NOPE-1", "status=Done")).status).toBe(404);
+});
+
 const postEdit = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
   app.request(`/tickets/${ref}`, {
     method: "POST",
@@ -282,4 +384,25 @@ test("an edited title is escaped", async () => {
   const html = await (await app.request("/tickets/ABC-1")).text();
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");
+});
+
+test("saving an edit keeps the ticket's status", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=First");
+  await postStatus(app, "ABC-1", "status=In+Progress");
+
+  const res = await postEdit(app, "ABC-1", "title=Renamed&description=d");
+  expect(res.status).toBe(303);
+
+  const html = await board(app);
+  expect(column(html, "In Progress")).toContain("ABC-1");
+  expect(column(html, "In Progress")).toContain("Renamed");
+  for (const s of ["Backlog", "Todo", "Done"]) expect(column(html, s)).not.toContain("ABC-1");
+  const page = await (await app.request("/tickets/ABC-1")).text();
+  expect(page).toContain("Status: In Progress");
+  expect(page).toMatch(/<option value="In Progress" selected(="")?>/);
+
+  expect((await postEdit(app, "ABC-1", "title=%20")).status).toBe(400);
+  expect(column(await board(app), "In Progress")).toContain("ABC-1");
 });

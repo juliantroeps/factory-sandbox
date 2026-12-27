@@ -12,8 +12,12 @@ import {
   createTicket,
   getTicketByRef,
   listTickets,
+  setTicketStatus,
+  STATUSES,
+  type Status,
   type Ticket,
   updateTicket,
+  validateStatus,
   validateTicket,
 } from "./tickets";
 
@@ -70,17 +74,21 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
     <h1>
       {project.name} ({project.key})
     </h1>
-    {tickets.length === 0 ? (
-      <p>No tickets yet.</p>
-    ) : (
-      <ul>
-        {tickets.map((t) => (
-          <li>
-            <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
-          </li>
-        ))}
-      </ul>
-    )}
+    {tickets.length === 0 ? <p>No tickets yet.</p> : null}
+    {STATUSES.map((status) => (
+      <section>
+        <h2>{status}</h2>
+        <ul>
+          {tickets
+            .filter((t) => t.status === status)
+            .map((t) => (
+              <li>
+                <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
+              </li>
+            ))}
+        </ul>
+      </section>
+    ))}
     {error ? <p role="alert">{error}</p> : null}
     <form method="post" action={`/projects/${project.key}/tickets`}>
       <label>
@@ -110,6 +118,7 @@ const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
       <h1>
         {ticket.key} {ticket.title}
       </h1>
+      <p>Status: {ticket.status}</p>
       <p>{ticket.description}</p>
       {error ? <p role="alert">{error}</p> : null}
       <form method="post" action={`/tickets/${ticket.key}`}>
@@ -121,6 +130,19 @@ const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
           <textarea name="description">{values?.description ?? ticket.description}</textarea>
         </label>
         <button type="submit">Save</button>
+      </form>
+      <form method="post" action={`/tickets/${ticket.key}/status`}>
+        <label>
+          Status
+          <select name="status">
+            {STATUSES.map((s) => (
+              <option value={s} selected={s === ticket.status}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit">Set status</button>
       </form>
     </Layout>
   );
@@ -179,6 +201,17 @@ export const createApp = (deps: AppDeps) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
     return c.html(<TicketPage ticket={ticket} />);
+  });
+
+  app.post("/tickets/:ref/status", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const body = await c.req.parseBody();
+    const status = String(body.status ?? "").trim();
+    const error = validateStatus(status);
+    if (error) return c.html(<TicketPage ticket={ticket} error={error} />, 400);
+    setTicketStatus(deps.db, ticket.id, status as Status);
+    return c.redirect(`/tickets/${ticket.key}`, 303);
   });
 
   app.post("/tickets/:ref", async (c) => {
