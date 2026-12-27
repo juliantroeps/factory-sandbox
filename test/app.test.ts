@@ -369,6 +369,50 @@ test("setting a status on an unknown ticket is a 404", async () => {
   expect((await postStatus(app, "NOPE-1", "status=Done")).status).toBe(404);
 });
 
+const prioritized = async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  for (const t of ["One", "Two", "Three", "Four", "Five"]) await postTicket(app, "ABC", `title=${t}`);
+  await postPriority(app, "ABC-2", "priority=Low");
+  await postPriority(app, "ABC-3", "priority=Urgent");
+  await postPriority(app, "ABC-4", "priority=High");
+  await postPriority(app, "ABC-5", "priority=Medium");
+  return app;
+};
+
+test("a board column lists Urgent first and tickets without a priority last", async () => {
+  const app = await prioritized();
+  const col = column(await board(app), "Backlog");
+  const at = ["ABC-3", "ABC-4", "ABC-5", "ABC-2", "ABC-1"].map((k) => col.indexOf(k));
+  expect(at.every((i) => i >= 0)).toBe(true);
+  expect([...at].sort((a, b) => a - b)).toEqual(at);
+});
+
+test("tickets with the same priority keep their number order", async () => {
+  const app = await prioritized();
+  await postPriority(app, "ABC-1", "priority=High");
+  const col = column(await board(app), "Backlog");
+  expect(col.indexOf("ABC-1")).toBeLessThan(col.indexOf("ABC-4"));
+  expect(col.indexOf("ABC-3")).toBeLessThan(col.indexOf("ABC-1"));
+});
+
+test("priority ordering holds in other columns", async () => {
+  const app = await prioritized();
+  for (const n of [1, 2, 3]) await postStatus(app, `ABC-${n}`, "status=Todo");
+  const col = column(await board(app), "Todo");
+  expect(col.indexOf("ABC-3")).toBeLessThan(col.indexOf("ABC-2"));
+  expect(col.indexOf("ABC-2")).toBeLessThan(col.indexOf("ABC-1"));
+});
+
+test("a card shows its priority, and none when there is no priority", async () => {
+  const app = await prioritized();
+  const col = column(await board(app), "Backlog");
+  expect(col).toContain("<span>Urgent</span>");
+  const cards = col.match(/<li>[\s\S]*?<\/li>/g) ?? [];
+  const card = cards.find((c) => c.includes("ABC-1")) ?? "";
+  expect(card).not.toContain("<span>");
+});
+
 const postEdit = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
   app.request(`/tickets/${ref}`, {
     method: "POST",

@@ -63,16 +63,18 @@ export const updateTicket = (
   );
 };
 
+/** SQL rank: Urgent first; null and unknown values last. */
+const PRIORITY_RANK = `case t.priority ${PRIORITIES.map((p, i) => `when '${p}' then ${i}`).join(" ")} else ${PRIORITIES.length} end`;
+
 export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(
       `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status, t.priority,
               p.key || '-' || t.number as key
        from tickets t join projects p on p.id = t.project_id
-       where t.project_id = ? order by t.number`,
+       where t.project_id = ? order by ${PRIORITY_RANK}, t.number`,
     )
     .all(projectId) as Ticket[];
-
 
 const REF = /^([A-Z]{2,6})-([1-9][0-9]*)$/;
 

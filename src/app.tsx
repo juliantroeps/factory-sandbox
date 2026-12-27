@@ -88,6 +88,7 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
             .map((t) => (
               <li>
                 <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
+                {t.priority ? <> <span>{t.priority}</span></> : null}
               </li>
             ))}
         </ul>
