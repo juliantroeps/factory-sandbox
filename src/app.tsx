@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -7,7 +8,9 @@ import {
   contentDisposition,
   getAttachment,
   listAttachments,
+  MAX_ATTACHMENT_BYTES,
   storeAttachment,
+  TOO_LARGE_MESSAGE,
   validateAttachment,
 } from "./attachments";
 import { Layout } from "./layout";
@@ -196,23 +199,39 @@ export const createApp = (deps: AppDeps) => {
     return c.html(<TicketPage ticket={ticket} attachments={listAttachments(deps.db, ticket.id)} />);
   });
 
-  app.post("/tickets/:ref/attachments", async (c) => {
+  const uploadLimit = bodyLimit({
+    maxSize: MAX_ATTACHMENT_BYTES + 64 * 1024,
+    onError: (c) => {
+      const ticket = getTicketByRef(deps.db, c.req.param("ref") ?? "");
+      if (!ticket) return c.notFound();
+      return c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={TOO_LARGE_MESSAGE}
+        />,
+        413,
+      );
+    },
+  });
+
+  app.post("/tickets/:ref/attachments", uploadLimit, async (c) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
     const body = await c.req.parseBody();
     const file = body.file;
-    const page = (error: string) =>
+    const page = (error: string, status: 400 | 413 = 400) =>
       c.html(
         <TicketPage
           ticket={ticket}
           attachments={listAttachments(deps.db, ticket.id)}
           error={error}
         />,
-        400,
+        status,
       );
     if (!(file instanceof File) || file.name === "") return page("Choose a file to upload.");
-    const error = validateAttachment(file);
-    if (error) return page(error);
+    const invalid = validateAttachment(file);
+    if (invalid) return page(invalid.message, invalid.status);
     await storeAttachment(deps.db, deps.uploadDir, ticket.id, file);
     return c.redirect(`/tickets/${ticket.key}`, 303);
   });

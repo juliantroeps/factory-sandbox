@@ -273,6 +273,35 @@ test("an empty file is rejected", async () => {
   expect(await (await app.request("/tickets/ABC-1")).text()).toContain("No attachments yet.");
 });
 
+const MAX = 10 * 1024 * 1024;
+
+test("a file over 10 MB is rejected with a message", async () => {
+  const { app, uploadDir } = await withTicket();
+  const res = await upload(app, "ABC-1", new File([new Uint8Array(MAX + 1)], "big.bin"));
+
+  expect(res.status).toBe(413);
+  expect(await res.text()).toContain("File must be 10 MB or smaller.");
+  expect(readdirSync(uploadDir)).toHaveLength(0);
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("No attachments yet.");
+});
+
+test("a file of exactly 10 MB is accepted", async () => {
+  const { app } = await withTicket();
+  const res = await upload(app, "ABC-1", new File([new Uint8Array(MAX)], "max.bin"));
+
+  expect(res.status).toBe(303);
+  expect(await (await app.request("/tickets/ABC-1")).text()).toContain("max.bin");
+});
+
+test("a request body far over the limit is cut off with the message", async () => {
+  const { app, uploadDir } = await withTicket();
+  const res = await upload(app, "ABC-1", new File([new Uint8Array(MAX + 1024 * 1024)], "huge.bin"));
+
+  expect(res.status).toBe(413);
+  expect(await res.text()).toContain("File must be 10 MB or smaller.");
+  expect(readdirSync(uploadDir)).toHaveLength(0);
+});
+
 test("an upload without a file is rejected", async () => {
   const { app } = await withTicket();
   const res = await upload(app, "ABC-1");

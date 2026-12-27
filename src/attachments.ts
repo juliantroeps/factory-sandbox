@@ -13,8 +13,15 @@ export type Attachment = {
   size: number;
 };
 
-export const validateAttachment = (file: File): string | null =>
-  file.size === 0 ? "The file is empty." : null;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+export const TOO_LARGE_MESSAGE = "File must be 10 MB or smaller.";
+
+export const validateAttachment = (file: File): { message: string; status: 400 | 413 } | null => {
+  if (file.size === 0) return { message: "The file is empty.", status: 400 };
+  if (file.size > MAX_ATTACHMENT_BYTES) return { message: TOO_LARGE_MESSAGE, status: 413 };
+  return null;
+};
 
 export const storeAttachment = async (
   db: DatabaseSync,
