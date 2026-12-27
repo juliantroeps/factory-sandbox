@@ -120,25 +120,14 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
   </Layout>
 );
 
-<<<<<<< HEAD
 type TicketPageProps = {
   ticket: Ticket;
+  attachments: Attachment[];
   error?: string;
   values?: { title: string; description: string };
 };
 
-const TicketPage = ({ ticket, error, values }: TicketPageProps) => {
-=======
-const TicketPage = ({
-  ticket,
-  attachments,
-  error,
-}: {
-  ticket: Ticket;
-  attachments: Attachment[];
-  error?: string;
-}) => {
->>>>>>> origin/main
+const TicketPage = ({ ticket, attachments, error, values }: TicketPageProps) => {
   const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
@@ -151,7 +140,6 @@ const TicketPage = ({
       <p>Status: {ticket.status}</p>
       <p>Priority: {ticket.priority ?? "none"}</p>
       <p>{ticket.description}</p>
-<<<<<<< HEAD
       {error ? <p role="alert">{error}</p> : null}
       <form method="post" action={`/tickets/${ticket.key}`}>
         <label>
@@ -191,7 +179,7 @@ const TicketPage = ({
           </select>
         </label>
         <button type="submit">Set priority</button>
-=======
+      </form>
       <h2>Attachments</h2>
       {attachments.length === 0 ? (
         <p>No attachments yet.</p>
@@ -204,7 +192,6 @@ const TicketPage = ({
           ))}
         </ul>
       )}
-      {error ? <p role="alert">{error}</p> : null}
       <form
         method="post"
         action={`/tickets/${ticket.key}/attachments`}
@@ -212,7 +199,6 @@ const TicketPage = ({
       >
         <input type="file" name="file" />
         <button type="submit">Upload</button>
->>>>>>> origin/main
       </form>
     </Layout>
   );
@@ -338,7 +324,16 @@ export const createApp = (deps: AppDeps) => {
     const body = await c.req.parseBody();
     const status = String(body.status ?? "").trim();
     const error = validateStatus(status);
-    if (error) return c.html(<TicketPage ticket={ticket} error={error} />, 400);
+    if (error) {
+      return c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={error}
+        />,
+        400,
+      );
+    }
     setTicketStatus(deps.db, ticket.id, status as Status);
     return c.redirect(`/tickets/${ticket.key}`, 303);
   });
@@ -350,7 +345,16 @@ export const createApp = (deps: AppDeps) => {
     // A missing field is invalid; only an explicit empty value means "none".
     const value = typeof body.priority === "string" ? body.priority.trim() : "?";
     const error = validatePriority(value);
-    if (error) return c.html(<TicketPage ticket={ticket} error={error} />, 400);
+    if (error) {
+      return c.html(
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={error}
+        />,
+        400,
+      );
+    }
     setTicketPriority(deps.db, ticket.id, value === "" ? null : (value as Priority));
     return c.redirect(`/tickets/${ticket.key}`, 303);
   });
@@ -364,7 +368,12 @@ export const createApp = (deps: AppDeps) => {
     const error = validateTicket({ title });
     if (error) {
       return c.html(
-        <TicketPage ticket={ticket} error={error} values={{ title, description }} />,
+        <TicketPage
+          ticket={ticket}
+          attachments={listAttachments(deps.db, ticket.id)}
+          error={error}
+          values={{ title, description }}
+        />,
         400,
       );
     }

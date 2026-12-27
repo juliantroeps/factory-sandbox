@@ -196,7 +196,6 @@ test("ticket descriptions are escaped", async () => {
   expect(html).not.toContain("<b>bold</b>");
 });
 
-<<<<<<< HEAD
 const column = (html: string, status: string) => {
   const sections = html.match(/<section>[\s\S]*?<\/section>/g) ?? [];
   const found = sections.find((s) => s.includes(`<h2>${status}</h2>`));
@@ -522,7 +521,8 @@ test("saving an edit keeps the ticket's status", async () => {
 
   expect((await postEdit(app, "ABC-1", "title=%20")).status).toBe(400);
   expect(column(await board(app), "In Progress")).toContain("ABC-1");
-=======
+});
+
 // --- attachments ---
 
 const appWithDir = () => {
@@ -662,5 +662,4 @@ test("attachment routes 404 for unknown tickets and attachments", async () => {
 test("a ticket without files says so", async () => {
   const { app } = await withTicket();
   expect(await (await app.request("/tickets/ABC-1")).text()).toContain("No attachments yet.");
->>>>>>> origin/main
 });
