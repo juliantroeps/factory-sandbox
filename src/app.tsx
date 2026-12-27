@@ -243,7 +243,13 @@ export const createApp = (deps: AppDeps) => {
     if (!/^[1-9][0-9]*$/.test(idParam)) return c.notFound();
     const attachment = getAttachment(deps.db, ticket.id, Number(idParam));
     if (!attachment) return c.notFound();
-    const bytes = await readFile(join(deps.uploadDir, attachment.storedName));
+    let bytes: Buffer<ArrayBuffer>;
+    try {
+      bytes = await readFile(join(deps.uploadDir, attachment.storedName));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return c.notFound();
+      throw err;
+    }
     return c.body(bytes, 200, {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": contentDisposition(attachment.name),

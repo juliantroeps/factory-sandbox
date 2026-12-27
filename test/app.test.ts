@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -252,6 +252,14 @@ test("an uploaded HTML file is downloaded, not rendered", async () => {
   expect(dl.headers.get("content-disposition")).toMatch(/^attachment/);
   expect(dl.headers.get("x-content-type-options")).toBe("nosniff");
   expect(await (await app.request("/tickets/ABC-1")).text()).not.toContain("<script>");
+});
+
+test("a download whose stored file is missing on disk is a 404", async () => {
+  const { app, uploadDir } = await withTicket();
+  expect((await upload(app, "ABC-1", new File(["data"], "a.txt"))).status).toBe(303);
+  rmSync(join(uploadDir, readdirSync(uploadDir)[0] ?? ""));
+
+  expect((await app.request("/tickets/ABC-1/attachments/1")).status).toBe(404);
 });
 
 test("odd file names give a single-line content-disposition", async () => {
