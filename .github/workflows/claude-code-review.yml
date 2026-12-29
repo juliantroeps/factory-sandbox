@@ -1,23 +1,35 @@
-# A light review: one shallow pass per PR, on the diff only. It gives the factory a review bot's
-# threads to answer; CI (`ci.yml`) is what checks the code. Never runs the PR's code.
+# A light review: one shallow pass when a PR is ready, on the diff only. It gives the factory a review
+# bot's threads to answer; CI (`ci.yml`) is what checks the code. Never runs the PR's code.
+# Skipped for drafts, forks and PRs labelled `skip-ai-review`. Removing that label starts a review
+# without a push, also when the PR had one before. Adding it starts nothing and stops no running
+# review. The action skips a PR that changes this file: review such a PR locally before merging.
 name: Claude Code Review
 
 on:
   pull_request:
-    types: [opened, ready_for_review, reopened]
+    types: [opened, ready_for_review, reopened, unlabeled]
 
 permissions: {}
 
+# Removing any other label reviews nothing, so that run gets a group of its own: in the shared one it
+# would cancel a running review.
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}
+  group: >-
+    claude-review-${{ github.event.pull_request.number }}${{
+    github.event.action == 'unlabeled' && github.event.label.name != 'skip-ai-review' &&
+    format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   review:
     name: Claude review
-    # Forks get no secrets, so their job could only fail.
+    # Forks get no secrets, so their job could only fail. `unlabeled` also fires on closed PRs, hence
+    # the state.
     if: >-
+      github.event.pull_request.state == 'open' &&
+      (github.event.action != 'unlabeled' || github.event.label.name == 'skip-ai-review') &&
       !github.event.pull_request.draft &&
+      !contains(github.event.pull_request.labels.*.name, 'skip-ai-review') &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
