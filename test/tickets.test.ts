@@ -31,9 +31,19 @@ test.each(["Ship it 👍", "👍 Ship it", "Ship 👍 it", "Ship👍it"])(
   },
 );
 
-test("slugify returns nothing for a title of emojis only", () => {
-  expect(slugify("👍")).toBe("");
-});
+test.each(["Ship \u2139\uFE0F it", "Ship\u2122\uFE0Fit", "Ship \u24C2\uFE0F it"])(
+  "slugify leaves out emojis that normalize to letters: %j",
+  (title) => {
+    expect(slugify(title)).toBe("ship-it");
+  },
+);
+
+test.each(["👍", "\u2139\uFE0F"])(
+  "slugify returns nothing for a title of emojis only: %j",
+  (title) => {
+    expect(slugify(title)).toBe("");
+  },
+);
 
 test.each([
   ["skin tone", "Ship \u{1F44D}\u{1F3FD} it", "ship-it"],
