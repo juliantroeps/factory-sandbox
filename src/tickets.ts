@@ -22,6 +22,17 @@ export type Ticket = {
 export const validateTicket = (input: { title: string }): string | null =>
   input.title === "" ? "Title is required." : null;
 
+/** Lowercase, hyphenated form of a title. Emojis are left out, and the result can be `""`. */
+export const slugify = (title: string): string =>
+  title
+    // Before NFKD, which would turn emojis such as ℹ️ and ™️ into letters.
+    .replace(/\p{Extended_Pictographic}/gu, "-")
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
 export const createTicket = (
   db: DatabaseSync,
   projectId: number,
