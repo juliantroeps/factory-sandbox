@@ -238,6 +238,9 @@ test("a database made before statuses existed opens with tickets in Backlog", as
   expect(await (await app.request("/tickets/ABC-1")).text()).toContain("Priority: none");
   expect((await postPriority(app, "ABC-1", "priority=Low")).status).toBe(303);
   expect(await (await app.request("/tickets/ABC-1")).text()).toContain("Priority: Low");
+  expect((await postKey(app, "ABC", "XYZ")).status).toBe(303);
+  expect((await app.request("/tickets/XYZ-1")).status).toBe(200);
+  expect((await app.request("/tickets/ABC-1")).headers.get("location")).toBe("/tickets/XYZ-1");
 });
 
 const postPriority = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
@@ -894,4 +897,164 @@ test("the confirmation page escapes the project's name", async () => {
   const html = await (await app.request("/projects/ABC/delete")).text();
   expect(html).not.toContain("<script>");
   expect(html).toContain("&lt;script&gt;");
+});
+
+const postKey = (app: ReturnType<typeof createApp>, key: string, newKey: string) =>
+  app.request(`/projects/${key}/key`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ key: newKey }).toString(),
+  });
+
+test("the project page has a form to change the key, filled with the current one", async () => {
+  const { app } = await withTicket();
+  const html = await (await app.request("/projects/ABC")).text();
+
+  expect(html).toContain('<form method="post" action="/projects/ABC/key">');
+  expect(html).toMatch(/<input name="key" value="ABC"\/?>/);
+  expect(html).toContain("Change key</button>");
+});
+
+test("a changed key shows on the project and its tickets, which keep their numbers", async () => {
+  const { app } = await withTicket();
+
+  const res = await postKey(app, "ABC", "  XYZ  ");
+
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/projects/XYZ");
+  expect(await (await app.request("/")).text()).toContain("Alpha (XYZ)");
+  await postTicket(app, "XYZ", "title=Two");
+  const board = await (await app.request("/projects/XYZ")).text();
+  expect(column(board, "Backlog")).toContain("XYZ-1");
+  expect(column(board, "Backlog")).toContain("XYZ-2");
+  expect(board).not.toContain("ABC");
+  const ticket = await app.request("/tickets/XYZ-1");
+  expect(ticket.status).toBe(200);
+  expect(await ticket.text()).toContain("XYZ-1 One");
+});
+
+test("changing the key of an unknown project is a 404", async () => {
+  expect((await postKey(testApp(), "ABC", "XYZ")).status).toBe(404);
+});
+
+test.each(["A", "ABCDEFG", "xyz", "X1Z", ""])("changing the key to %j is rejected", async (key) => {
+  const { app } = await withTicket();
+
+  const res = await postKey(app, "ABC", key);
+
+  expect(res.status).toBe(400);
+  const html = await res.text();
+  expect(html).toContain(`<p role="alert">${KEY_MSG}</p><form method="post" action="/projects/ABC/key">`);
+  expect(html).toContain(`name="key" value="${key}"`);
+  expect((await app.request("/projects/ABC")).status).toBe(200);
+});
+
+test("another project's current or former key is taken", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await post(app, "name=Beta&key=DEF");
+  const current = await postKey(app, "ABC", "DEF");
+  expect(current.status).toBe(400);
+  expect(await current.text()).toContain("Key DEF is already in use.");
+
+  await postKey(app, "DEF", "GHI");
+  const former = await postKey(app, "ABC", "DEF");
+  expect(former.status).toBe(400);
+  expect(await former.text()).toContain("Key DEF is already in use.");
+
+  const home = await (await app.request("/")).text();
+  expect(home).toContain("Alpha (ABC)");
+  expect(home).toContain("Beta (GHI)");
+});
+
+test("a new project can't use a former key", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postKey(app, "ABC", "XYZ");
+
+  const res = await post(app, "name=Beta&key=ABC");
+
+  expect(res.status).toBe(400);
+  expect(await res.text()).toContain("Key ABC is already in use.");
+});
+
+const expectRedirect = async (app: ReturnType<typeof createApp>, from: string, to: string) => {
+  const res = await app.request(from);
+  expect(res.status).toBe(302);
+  expect(res.headers.get("location")).toBe(to);
+};
+
+test("old links lead to the renamed project and ticket, also after two changes", async () => {
+  const { app } = await withTicket();
+  await postKey(app, "ABC", "DEF");
+  await expectRedirect(app, "/projects/ABC", "/projects/DEF");
+  await expectRedirect(app, "/tickets/ABC-1", "/tickets/DEF-1");
+
+  await postKey(app, "DEF", "XYZ");
+
+  await expectRedirect(app, "/projects/ABC", "/projects/XYZ");
+  await expectRedirect(app, "/tickets/ABC-1", "/tickets/XYZ-1");
+  await expectRedirect(app, "/tickets/DEF-1", "/tickets/XYZ-1");
+  expect((await app.request("/tickets/ABC-2")).status).toBe(404);
+});
+
+test("forms and downloads under an old key still work", async () => {
+  const { app } = await withTicket();
+  await upload(app, "ABC-1", new File(["hello"], "a.txt"));
+  await postKey(app, "ABC", "XYZ");
+
+  const res = await postStatus(app, "ABC-1", "status=Done");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/tickets/XYZ-1");
+  const download = await app.request("/tickets/ABC-1/attachments/1");
+  expect(download.status).toBe(200);
+  expect(await download.text()).toBe("hello");
+});
+
+test("a project can take back its old key", async () => {
+  const { app } = await withTicket();
+  await postKey(app, "ABC", "XYZ");
+
+  expect((await postKey(app, "XYZ", "ABC")).status).toBe(303);
+
+  expect((await app.request("/projects/ABC")).status).toBe(200);
+  await expectRedirect(app, "/projects/XYZ", "/projects/ABC");
+  await expectRedirect(app, "/tickets/XYZ-1", "/tickets/ABC-1");
+});
+
+test("sending the current key changes nothing", async () => {
+  const { app } = await withTicket();
+
+  const res = await postKey(app, "ABC", "ABC");
+
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/projects/ABC");
+  expect((await app.request("/projects/ABC")).status).toBe(200);
+});
+
+test("deleting a renamed project frees all its keys", async () => {
+  const { app } = await withTicket();
+  await postKey(app, "ABC", "XYZ");
+
+  expect((await deleteProject(app, "XYZ")).status).toBe(303);
+
+  for (const path of ["/projects/ABC", "/projects/XYZ", "/tickets/ABC-1", "/tickets/XYZ-1"]) {
+    expect((await app.request(path)).status).toBe(404);
+  }
+  expect((await post(app, "name=Beta&key=ABC")).status).toBe(303);
+  expect((await post(app, "name=Gamma&key=XYZ")).status).toBe(303);
+});
+
+test("old links still lead to the project after a restart", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "db-")), "tracker.db");
+  const uploadDir = mkdtempSync(join(tmpdir(), "uploads-"));
+  const a = openDb(path);
+  const before = createApp({ db: a, uploadDir });
+  await post(before, "name=Alpha&key=ABC");
+  await postKey(before, "ABC", "XYZ");
+  a.close();
+
+  const after = createApp({ db: openDb(path), uploadDir });
+
+  await expectRedirect(after, "/projects/ABC", "/projects/XYZ");
 });

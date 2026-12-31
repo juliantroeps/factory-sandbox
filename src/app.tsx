@@ -15,6 +15,7 @@ import {
 } from "./attachments";
 import { Layout } from "./layout";
 import {
+  changeProjectKey,
   countProjectContents,
   createProject,
   deleteProject,
@@ -22,6 +23,7 @@ import {
   listProjects,
   type Project,
   type ProjectWithOpenTickets,
+  validateKey,
   validateProject,
 } from "./projects";
 import {
@@ -88,9 +90,18 @@ type ProjectPageProps = {
   tickets: Ticket[];
   error?: string;
   values?: { title: string; description: string };
+  keyError?: string;
+  keyValue?: string;
 };
 
-const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
+const ProjectPage = ({
+  project,
+  tickets,
+  error,
+  values,
+  keyError,
+  keyValue,
+}: ProjectPageProps) => (
   <Layout title={`${project.name} (${project.key})`}>
     <h1>
       {project.name} ({project.key})
@@ -123,6 +134,13 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
         Description <textarea name="description">{values?.description ?? ""}</textarea>
       </label>
       <button type="submit">Create ticket</button>
+    </form>
+    {keyError ? <p role="alert">{keyError}</p> : null}
+    <form method="post" action={`/projects/${project.key}/key`}>
+      <label>
+        Key <input name="key" value={keyValue ?? project.key} />
+      </label>
+      <button type="submit">Change key</button>
     </form>
     <form method="get" action={`/projects/${project.key}/delete`}>
       <button type="submit">Delete project</button>
@@ -260,6 +278,8 @@ export const createApp = (deps: AppDeps) => {
   app.get("/projects/:key", (c) => {
     const project = getProjectByKey(deps.db, c.req.param("key"));
     if (!project) return c.notFound();
+    // An old key. Not a permanent redirect: the project can take that key back.
+    if (c.req.param("key") !== project.key) return c.redirect(`/projects/${project.key}`, 302);
     return c.html(<ProjectPage project={project} tickets={listTickets(deps.db, project.id)} />);
   });
 
@@ -285,6 +305,28 @@ export const createApp = (deps: AppDeps) => {
     return c.redirect(`/projects/${project.key}`, 303);
   });
 
+  app.post("/projects/:key/key", async (c) => {
+    // The body first: no `await` between the lookup, the check and the write.
+    const body = await c.req.parseBody();
+    const project = getProjectByKey(deps.db, c.req.param("key"));
+    if (!project) return c.notFound();
+    const key = String(body.key ?? "").trim();
+    const error = validateKey(deps.db, key, project.id);
+    if (error) {
+      return c.html(
+        <ProjectPage
+          project={project}
+          tickets={listTickets(deps.db, project.id)}
+          keyError={error}
+          keyValue={key}
+        />,
+        400,
+      );
+    }
+    changeProjectKey(deps.db, project.id, key);
+    return c.redirect(`/projects/${key}`, 303);
+  });
+
   app.get("/projects/:key/delete", (c) => {
     const project = getProjectByKey(deps.db, c.req.param("key"));
     if (!project) return c.notFound();
@@ -302,6 +344,7 @@ export const createApp = (deps: AppDeps) => {
   app.get("/tickets/:ref", (c) => {
     const ticket = getTicketByRef(deps.db, c.req.param("ref"));
     if (!ticket) return c.notFound();
+    if (c.req.param("ref") !== ticket.key) return c.redirect(`/tickets/${ticket.key}`, 302);
     return c.html(<TicketPage ticket={ticket} attachments={listAttachments(deps.db, ticket.id)} />);
   });
 
