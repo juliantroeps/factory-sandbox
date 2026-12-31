@@ -102,7 +102,8 @@ export const getTicketByRef = (db: DatabaseSync, ref: string): Ticket | undefine
               p.key || '-' || t.number as key, date(t.created_at) as createdOn,
               p.name as projectName
        from tickets t join projects p on p.id = t.project_id
-       where p.key = ? and t.number = ?`,
+       where (p.key = :key or p.id = (select project_id from former_keys where key = :key))
+         and t.number = :number`,
     )
-    .get(m[1] as string, Number(m[2])) as Ticket | undefined;
+    .get({ key: m[1] as string, number: Number(m[2]) }) as Ticket | undefined;
 };
