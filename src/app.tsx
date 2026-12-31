@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { csrf } from "hono/csrf";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -28,6 +29,7 @@ import {
 } from "./projects";
 import {
   createTicket,
+  deleteTicket,
   getTicketByRef,
   listTickets,
   PRIORITIES,
@@ -175,8 +177,10 @@ type TicketPageProps = {
   values?: { title: string; description: string };
 };
 
+const projectKeyOf = (ticket: Ticket) => ticket.key.slice(0, ticket.key.lastIndexOf("-"));
+
 const TicketPage = ({ ticket, attachments, error, values }: TicketPageProps) => {
-  const projectKey = ticket.key.slice(0, ticket.key.lastIndexOf("-"));
+  const projectKey = projectKeyOf(ticket);
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
       <p>
@@ -250,13 +254,32 @@ const TicketPage = ({ ticket, attachments, error, values }: TicketPageProps) => 
         <input type="file" name="file" />
         <button type="submit">Upload</button>
       </form>
+      <form method="get" action={`/tickets/${ticket.key}/delete`}>
+        <button type="submit">Delete ticket</button>
+      </form>
     </Layout>
   );
 };
 
+const DeleteTicketPage = ({ ticket, attachments }: { ticket: Ticket; attachments: number }) => (
+  <Layout title={`Delete ${ticket.key} ${ticket.title}?`}>
+    <h1>
+      Delete {ticket.key} {ticket.title}?
+    </h1>
+    <p>This deletes the ticket with {counted(attachments, "attachment")}. It can't be undone.</p>
+    <form method="post" action={`/tickets/${ticket.key}/delete`}>
+      <button type="submit">Delete ticket for good</button>
+    </form>
+    <a href={`/tickets/${ticket.key}`}>Cancel</a>
+  </Layout>
+);
+
 /** The whole app, without a port: tests call `app.request()` on it. */
 export const createApp = (deps: AppDeps) => {
   const app = new Hono();
+
+  // Before every route: a form post from another website gets a 403.
+  app.use(csrf());
 
   app.get("/", (c) => c.html(<HomePage projects={listProjects(deps.db)} />));
 
@@ -346,6 +369,20 @@ export const createApp = (deps: AppDeps) => {
     if (!ticket) return c.notFound();
     if (c.req.param("ref") !== ticket.key) return c.redirect(`/tickets/${ticket.key}`, 302);
     return c.html(<TicketPage ticket={ticket} attachments={listAttachments(deps.db, ticket.id)} />);
+  });
+
+  app.get("/tickets/:ref/delete", (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    const attachments = listAttachments(deps.db, ticket.id).length;
+    return c.html(<DeleteTicketPage ticket={ticket} attachments={attachments} />);
+  });
+
+  app.post("/tickets/:ref/delete", async (c) => {
+    const ticket = getTicketByRef(deps.db, c.req.param("ref"));
+    if (!ticket) return c.notFound();
+    await deleteTicket(deps.db, deps.uploadDir, ticket);
+    return c.redirect(`/projects/${projectKeyOf(ticket)}`, 303);
   });
 
   const uploadLimit = bodyLimit({

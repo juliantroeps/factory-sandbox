@@ -1,6 +1,5 @@
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { removeStoredFiles } from "./attachments";
 
 export type Project = { id: number; name: string; key: string };
 
@@ -99,11 +98,9 @@ export const deleteProject = async (db: DatabaseSync, uploadDir: string, project
     db.exec("rollback");
     throw err;
   }
-  for (const { storedName } of files) {
-    try {
-      await rm(join(uploadDir, storedName), { force: true });
-    } catch (err) {
-      console.error(`Could not remove the file ${storedName} of a deleted project.`, err);
-    }
-  }
+  await removeStoredFiles(
+    uploadDir,
+    files.map((f) => f.storedName),
+    "project",
+  );
 };
