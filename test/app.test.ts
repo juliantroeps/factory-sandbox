@@ -6,6 +6,9 @@ import { expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
 import { openDb } from "../src/db";
 
+/** The origin `app.request()` sends to, so a post carrying it comes from the app's own page. */
+const OWN_ORIGIN = "http://localhost";
+
 const testApp = () =>
   createApp({ db: openDb(":memory:"), uploadDir: mkdtempSync(join(tmpdir(), "uploads-")) });
 
@@ -19,7 +22,7 @@ test("the home page lists projects", async () => {
 const post = (app: ReturnType<typeof createApp>, body: string) =>
   app.request("/projects", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body,
   });
 
@@ -88,7 +91,7 @@ test("an empty name is rejected", async () => {
 const postTicket = (app: ReturnType<typeof createApp>, key: string, body: string) =>
   app.request(`/projects/${key}/tickets`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body,
   });
 
@@ -246,7 +249,7 @@ test("a database made before statuses existed opens with tickets in Backlog", as
 const postPriority = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
   app.request(`/tickets/${ref}/priority`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body,
   });
 
@@ -301,12 +304,12 @@ test("editing a ticket or setting its status keeps the priority", async () => {
   await postPriority(app, "ABC-1", "priority=Urgent");
   await app.request("/tickets/ABC-1", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body: "title=Changed&description=d",
   });
   await app.request("/tickets/ABC-1/status", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body: "status=Done",
   });
   expect(await ticketPage(app)).toContain("Priority: Urgent");
@@ -315,7 +318,7 @@ test("editing a ticket or setting its status keeps the priority", async () => {
 const postStatus = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
   app.request(`/tickets/${ref}/status`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body,
   });
 
@@ -421,7 +424,7 @@ test("a card shows its priority, and none when there is no priority", async () =
 const postEdit = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
   app.request(`/tickets/${ref}`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body,
   });
 
@@ -538,7 +541,11 @@ const appWithDir = () => {
 const upload = (app: ReturnType<typeof createApp>, ref: string, file?: File) => {
   const form = new FormData();
   if (file) form.set("file", file);
-  return app.request(`/tickets/${ref}/attachments`, { method: "POST", body: form });
+  return app.request(`/tickets/${ref}/attachments`, {
+    method: "POST",
+    headers: { origin: OWN_ORIGIN },
+    body: form,
+  });
 };
 
 const withTicket = async () => {
@@ -774,7 +781,7 @@ test("HTML in the project's name is shown as text on the ticket page", async () 
 // --- deleting a project ---
 
 const deleteProject = (app: ReturnType<typeof createApp>, key: string) =>
-  app.request(`/projects/${key}/delete`, { method: "POST" });
+  app.request(`/projects/${key}/delete`, { method: "POST", headers: { origin: OWN_ORIGIN } });
 
 test("the project page has a button to delete the project", async () => {
   const { app } = await withTicket();
@@ -902,7 +909,7 @@ test("the confirmation page escapes the project's name", async () => {
 const postKey = (app: ReturnType<typeof createApp>, key: string, newKey: string) =>
   app.request(`/projects/${key}/key`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: OWN_ORIGIN },
     body: new URLSearchParams({ key: newKey }).toString(),
   });
 
@@ -1057,4 +1064,86 @@ test("old links still lead to the project after a restart", async () => {
   const after = createApp({ db: openDb(path), uploadDir });
 
   await expectRedirect(after, "/projects/ABC", "/projects/XYZ");
+});
+
+// --- origin of form posts (CSRF) ---
+
+const urlencoded = (body: string) => ({
+  body,
+  type: "application/x-www-form-urlencoded" as string | undefined,
+});
+
+const fileForm = () => {
+  const form = new FormData();
+  form.set("file", new File(["hello"], "note.txt"));
+  // No content type here: `FormData` sets its own, with the boundary.
+  return { body: form, type: undefined as string | undefined };
+};
+
+/** Every post route of the app, each with a body it accepts. */
+const POSTS = [
+  { path: "/projects", make: () => urlencoded("name=Website&key=WEB") },
+  { path: "/projects/ABC/tickets", make: () => urlencoded("title=Two") },
+  { path: "/projects/ABC/key", make: () => urlencoded("key=XYZ") },
+  { path: "/projects/ABC/delete", make: () => urlencoded("") },
+  { path: "/tickets/ABC-1", make: () => urlencoded("title=Changed&description=d") },
+  { path: "/tickets/ABC-1/status", make: () => urlencoded("status=Done") },
+  { path: "/tickets/ABC-1/priority", make: () => urlencoded("priority=Urgent") },
+  { path: "/tickets/ABC-1/attachments", make: fileForm },
+];
+
+const postFrom = (
+  app: ReturnType<typeof createApp>,
+  { path, make }: (typeof POSTS)[number],
+  headers: Record<string, string>,
+) => {
+  const { body, type } = make();
+  return app.request(path, {
+    method: "POST",
+    headers: type ? { "content-type": type, ...headers } : headers,
+    body,
+  });
+};
+
+/** Everything a post can change, as the app shows it, plus the stored files. */
+const snapshot = async (app: ReturnType<typeof createApp>, uploadDir: string) => ({
+  pages: await Promise.all(
+    ["/", "/projects/ABC", "/tickets/ABC-1"].map(async (path) =>
+      (await app.request(path)).text(),
+    ),
+  ),
+  files: readdirSync(uploadDir),
+});
+
+test.each(POSTS)("a post to $path from another origin changes nothing", async (route) => {
+  const { app, uploadDir } = await withTicket();
+  const before = await snapshot(app, uploadDir);
+
+  const res = await postFrom(app, route, {
+    origin: "https://evil.example",
+    "sec-fetch-site": "cross-site",
+  });
+
+  expect(res.status).toBe(403);
+  expect(await snapshot(app, uploadDir)).toEqual(before);
+});
+
+test.each(POSTS)("a post to $path from the app's own origin is accepted", async (route) => {
+  const { app } = await withTicket();
+
+  const res = await postFrom(app, route, { origin: OWN_ORIGIN, "sec-fetch-site": "same-origin" });
+
+  expect(res.status).toBe(303);
+});
+
+test.each([
+  ["another port", { origin: "http://localhost:4000", "sec-fetch-site": "same-site" }],
+  ["an unknown origin", {}],
+])("a delete from %s is rejected and keeps the project", async (_from, headers) => {
+  const { app } = await withTicket();
+
+  const res = await app.request("/projects/ABC/delete", { method: "POST", headers });
+
+  expect(res.status).toBe(403);
+  expect((await app.request("/projects/ABC")).status).toBe(200);
 });
