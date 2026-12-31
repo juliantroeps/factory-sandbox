@@ -15,7 +15,9 @@ import {
 } from "./attachments";
 import { Layout } from "./layout";
 import {
+  countProjectContents,
   createProject,
+  deleteProject,
   getProjectByKey,
   listProjects,
   type Project,
@@ -122,6 +124,29 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
       </label>
       <button type="submit">Create ticket</button>
     </form>
+    <form method="get" action={`/projects/${project.key}/delete`}>
+      <button type="submit">Delete project</button>
+    </form>
+  </Layout>
+);
+
+type DeleteProjectPageProps = { project: Project; tickets: number; attachments: number };
+
+const counted = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+const DeleteProjectPage = ({ project, tickets, attachments }: DeleteProjectPageProps) => (
+  <Layout title={`Delete ${project.name} (${project.key})?`}>
+    <h1>
+      Delete {project.name} ({project.key})?
+    </h1>
+    <p>
+      This deletes the project with {counted(tickets, "ticket")} and{" "}
+      {counted(attachments, "attachment")}. It can't be undone.
+    </p>
+    <form method="post" action={`/projects/${project.key}/delete`}>
+      <button type="submit">Delete project for good</button>
+    </form>
+    <a href={`/projects/${project.key}`}>Cancel</a>
   </Layout>
 );
 
@@ -258,6 +283,20 @@ export const createApp = (deps: AppDeps) => {
     }
     createTicket(deps.db, project.id, { title, description });
     return c.redirect(`/projects/${project.key}`, 303);
+  });
+
+  app.get("/projects/:key/delete", (c) => {
+    const project = getProjectByKey(deps.db, c.req.param("key"));
+    if (!project) return c.notFound();
+    const contents = countProjectContents(deps.db, project.id);
+    return c.html(<DeleteProjectPage project={project} {...contents} />);
+  });
+
+  app.post("/projects/:key/delete", async (c) => {
+    const project = getProjectByKey(deps.db, c.req.param("key"));
+    if (!project) return c.notFound();
+    await deleteProject(deps.db, deps.uploadDir, project.id);
+    return c.redirect("/", 303);
   });
 
   app.get("/tickets/:ref", (c) => {

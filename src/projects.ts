@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 export type Project = { id: number; name: string; key: string };
@@ -30,3 +32,42 @@ export const validateProject = (
 
 export const getProjectByKey = (db: DatabaseSync, key: string): Project | undefined =>
   db.prepare("select id, name, key from projects where key = ?").get(key) as Project | undefined;
+
+/** What deleting the project would take with it, tickets in every status included. */
+export const countProjectContents = (
+  db: DatabaseSync,
+  projectId: number,
+): { tickets: number; attachments: number } =>
+  db
+    .prepare(
+      `select count(distinct t.id) as tickets, count(a.id) as attachments
+       from tickets t left join attachments a on a.ticket_id = t.id where t.project_id = ?`,
+    )
+    .get(projectId) as { tickets: number; attachments: number };
+
+/** Deletes the project with its tickets and attachments, then their files. */
+export const deleteProject = async (db: DatabaseSync, uploadDir: string, projectId: number) => {
+  const ofProject = "ticket_id in (select id from tickets where project_id = ?)";
+  let files: { storedName: string }[];
+  // The connection is shared: no `await` until the transaction has ended.
+  db.exec("begin");
+  try {
+    files = db
+      .prepare(`select stored_name as storedName from attachments where ${ofProject}`)
+      .all(projectId) as { storedName: string }[];
+    db.prepare(`delete from attachments where ${ofProject}`).run(projectId);
+    db.prepare("delete from tickets where project_id = ?").run(projectId);
+    db.prepare("delete from projects where id = ?").run(projectId);
+    db.exec("commit");
+  } catch (err) {
+    db.exec("rollback");
+    throw err;
+  }
+  for (const { storedName } of files) {
+    try {
+      await rm(join(uploadDir, storedName), { force: true });
+    } catch (err) {
+      console.error(`Could not remove the file ${storedName} of a deleted project.`, err);
+    }
+  }
+};

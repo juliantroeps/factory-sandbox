@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
 import { openDb } from "../src/db";
 
@@ -766,4 +766,132 @@ test("HTML in the project's name is shown as text on the ticket page", async () 
   expect(page).toContain("Project: &lt;b&gt;Alpha&lt;/b&gt;");
   expect(page).toContain("Back to &lt;b&gt;Alpha&lt;/b&gt;");
   expect(page).not.toContain("<b>Alpha</b>");
+});
+
+// --- deleting a project ---
+
+const deleteProject = (app: ReturnType<typeof createApp>, key: string) =>
+  app.request(`/projects/${key}/delete`, { method: "POST" });
+
+test("the project page has a button to delete the project", async () => {
+  const { app } = await withTicket();
+  const html = await (await app.request("/projects/ABC")).text();
+
+  expect(html).toMatch(
+    /<form method="get" action="\/projects\/ABC\/delete"><button type="submit">Delete project<\/button><\/form>/,
+  );
+});
+
+test("an empty project is deleted after confirming", async () => {
+  const { app } = appWithDir();
+  await post(app, "name=Alpha&key=ABC");
+
+  const confirm = await app.request("/projects/ABC/delete");
+  expect(confirm.status).toBe(200);
+  const html = await confirm.text();
+  expect(html).toContain("Delete Alpha (ABC)?");
+  expect(html).toContain("This deletes the project with 0 tickets and 0 attachments.");
+  expect(html).toContain('<form method="post" action="/projects/ABC/delete">');
+  expect(html).toContain("Delete project for good");
+  expect(html).toContain('<a href="/projects/ABC">Cancel</a>');
+
+  const res = await deleteProject(app, "ABC");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/");
+  expect(await (await app.request("/")).text()).toContain("No projects yet.");
+  expect((await app.request("/projects/ABC")).status).toBe(404);
+});
+
+test("deleting a project also deletes its tickets, attachments and files", async () => {
+  const { app, uploadDir } = await withTicket();
+  await postTicket(app, "ABC", "title=Two");
+  await postTicket(app, "ABC", "title=Three");
+  await postStatus(app, "ABC-2", "status=Done");
+  await upload(app, "ABC-1", new File(["data"], "a.txt"));
+
+  const html = await (await app.request("/projects/ABC/delete")).text();
+  expect(html).toContain("This deletes the project with 3 tickets and 1 attachment.");
+  // Opening the confirmation page deletes nothing.
+  expect((await app.request("/tickets/ABC-1/attachments/1")).status).toBe(200);
+  expect(readdirSync(uploadDir)).toHaveLength(1);
+
+  expect((await deleteProject(app, "ABC")).status).toBe(303);
+  for (const path of ["/projects/ABC", "/tickets/ABC-1", "/tickets/ABC-1/attachments/1"]) {
+    expect((await app.request(path)).status).toBe(404);
+  }
+  expect(readdirSync(uploadDir)).toEqual([]);
+});
+
+test("the confirmation page counts a single ticket in the singular", async () => {
+  const { app } = await withTicket();
+  await upload(app, "ABC-1", new File(["a"], "a.txt"));
+  await upload(app, "ABC-1", new File(["b"], "b.txt"));
+
+  const html = await (await app.request("/projects/ABC/delete")).text();
+  expect(html).toContain("This deletes the project with 1 ticket and 2 attachments.");
+});
+
+test("deleting a project leaves other projects alone", async () => {
+  const { app, uploadDir } = await withTicket();
+  await post(app, "name=Xyz&key=XYZ");
+  await postTicket(app, "XYZ", "title=Other");
+  await upload(app, "XYZ-1", new File(["keep"], "keep.txt"));
+  const kept = readdirSync(uploadDir);
+  await upload(app, "ABC-1", new File(["gone"], "gone.txt"));
+
+  await deleteProject(app, "ABC");
+
+  for (const path of ["/projects/XYZ", "/tickets/XYZ-1"]) {
+    expect((await app.request(path)).status).toBe(200);
+  }
+  expect(await (await app.request("/tickets/XYZ-1/attachments/1")).text()).toBe("keep");
+  expect(readdirSync(uploadDir)).toEqual(kept);
+});
+
+test("a deleted project's key can be used again", async () => {
+  const { app } = await withTicket();
+  await deleteProject(app, "ABC");
+
+  expect((await post(app, "name=Again&key=ABC")).status).toBe(303);
+  expect(await (await app.request("/projects/ABC")).text()).toContain("No tickets yet.");
+});
+
+test("deleting an unknown or already deleted project is a 404", async () => {
+  const { app } = await withTicket();
+  expect((await app.request("/projects/NOPE/delete")).status).toBe(404);
+  expect((await deleteProject(app, "NOPE")).status).toBe(404);
+
+  await deleteProject(app, "ABC");
+  expect((await app.request("/projects/ABC/delete")).status).toBe(404);
+  expect((await deleteProject(app, "ABC")).status).toBe(404);
+});
+
+test("a project stays deleted when a file can't be removed", async () => {
+  const { app, uploadDir } = await withTicket();
+  await upload(app, "ABC-1", new File(["a"], "a.txt"));
+  const [first] = readdirSync(uploadDir);
+  await upload(app, "ABC-1", new File(["b"], "b.txt"));
+  // A directory in place of the first file makes its removal fail.
+  const blocked = join(uploadDir, first ?? "");
+  rmSync(blocked);
+  mkdirSync(blocked);
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    expect((await deleteProject(app, "ABC")).status).toBe(303);
+    expect(logged).toHaveBeenCalled();
+  } finally {
+    logged.mockRestore();
+  }
+  expect((await app.request("/projects/ABC")).status).toBe(404);
+  expect(readdirSync(uploadDir)).toEqual([first]);
+});
+
+test("the confirmation page escapes the project's name", async () => {
+  const { app } = appWithDir();
+  await post(app, "name=%3Cscript%3Ex%3C%2Fscript%3E&key=ABC");
+
+  const html = await (await app.request("/projects/ABC/delete")).text();
+  expect(html).not.toContain("<script>");
+  expect(html).toContain("&lt;script&gt;");
 });
