@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { removeStoredFiles } from "./attachments";
 
 export const STATUSES = ["Backlog", "Todo", "In Progress", "Done"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -41,9 +42,10 @@ export const createTicket = (
   projectId: number,
   input: { title: string; description: string },
 ) => {
+  // Above every number in use and every deleted one, so none is given out twice.
   db.prepare(
-    "insert into tickets (project_id, number, title, description) select ?, coalesce(max(number), 0) + 1, ?, ? from tickets where project_id = ?",
-  ).run(projectId, input.title, input.description, projectId);
+    "insert into tickets (project_id, number, title, description) select ?, max(coalesce(max(number), 0), coalesce((select last_deleted_number from projects where id = ?), 0)) + 1, ?, ? from tickets where project_id = ?",
+  ).run(projectId, projectId, input.title, input.description, projectId);
 };
 
 export const validateStatus = (value: string): string | null =>
@@ -74,6 +76,32 @@ export const updateTicket = (
     input.title,
     input.description,
     id,
+  );
+};
+
+/** Deletes the ticket with its attachments, then their files. */
+export const deleteTicket = async (db: DatabaseSync, uploadDir: string, ticket: Ticket) => {
+  let files: { storedName: string }[];
+  // The connection is shared: no `await` until the transaction has ended.
+  db.exec("begin");
+  try {
+    files = db
+      .prepare("select stored_name as storedName from attachments where ticket_id = ?")
+      .all(ticket.id) as { storedName: string }[];
+    db.prepare("delete from attachments where ticket_id = ?").run(ticket.id);
+    db.prepare("delete from tickets where id = ?").run(ticket.id);
+    db.prepare(
+      "update projects set last_deleted_number = max(last_deleted_number, ?) where id = ?",
+    ).run(ticket.number, ticket.projectId);
+    db.exec("commit");
+  } catch (err) {
+    db.exec("rollback");
+    throw err;
+  }
+  await removeStoredFiles(
+    uploadDir,
+    files.map((f) => f.storedName),
+    "ticket",
   );
 };
 
