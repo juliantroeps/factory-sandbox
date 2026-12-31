@@ -244,6 +244,10 @@ test("a database made before statuses existed opens with tickets in Backlog", as
   expect((await postKey(app, "ABC", "XYZ")).status).toBe(303);
   expect((await app.request("/tickets/XYZ-1")).status).toBe(200);
   expect((await app.request("/tickets/ABC-1")).headers.get("location")).toBe("/tickets/XYZ-1");
+  expect((await deleteTicket(app, "XYZ-2")).status).toBe(303);
+  await postTicket(app, "XYZ", "title=Newer");
+  expect((await app.request("/tickets/XYZ-2")).status).toBe(404);
+  expect((await app.request("/tickets/XYZ-3")).status).toBe(200);
 });
 
 const postPriority = (app: ReturnType<typeof createApp>, ref: string, body: string) =>
@@ -906,6 +910,171 @@ test("the confirmation page escapes the project's name", async () => {
   expect(html).toContain("&lt;script&gt;");
 });
 
+// --- deleting a ticket ---
+
+const deleteTicket = (app: ReturnType<typeof createApp>, ref: string) =>
+  app.request(`/tickets/${ref}/delete`, { method: "POST", headers: { origin: OWN_ORIGIN } });
+
+test("the ticket page has a button to delete the ticket", async () => {
+  const { app } = await withTicket();
+
+  expect(await ticketPage(app)).toContain(
+    '<form method="get" action="/tickets/ABC-1/delete"><button type="submit">Delete ticket</button></form>',
+  );
+});
+
+test.each([
+  [0, "0 attachments"],
+  [1, "1 attachment"],
+  [2, "2 attachments"],
+])("the ticket confirmation page names the ticket, with %i attachment(s)", async (count, text) => {
+  const { app } = await withTicket();
+  for (let i = 0; i < count; i++) await upload(app, "ABC-1", new File(["a"], "a.txt"));
+
+  const res = await app.request("/tickets/ABC-1/delete");
+
+  expect(res.status).toBe(200);
+  const html = await res.text();
+  expect(html).toContain("<title>Delete ABC-1 One?</title>");
+  expect(html).toMatch(/<h1>Delete ABC-1 One\?<\/h1>/);
+  expect(html).toContain(`This deletes the ticket with ${text}. It can&#39;t be undone.`);
+  expect(html).toContain('<form method="post" action="/tickets/ABC-1/delete">');
+  expect(html).toContain("Delete ticket for good");
+  expect(html).toContain('<a href="/tickets/ABC-1">Cancel</a>');
+});
+
+test("the ticket confirmation page escapes the title", async () => {
+  const { app } = await withTicket();
+  await postEdit(app, "ABC-1", "title=%3Cscript%3Ex%3C%2Fscript%3E");
+
+  const html = await (await app.request("/tickets/ABC-1/delete")).text();
+
+  expect(html).not.toContain("<script>");
+  expect(html).toContain("&lt;script&gt;");
+});
+
+test("opening the ticket confirmation page and going back changes nothing", async () => {
+  const { app, uploadDir } = await withTicket();
+  await upload(app, "ABC-1", new File(["data"], "a.txt"));
+  const before = await snapshot(app, uploadDir);
+
+  expect((await app.request("/tickets/ABC-1/delete")).status).toBe(200);
+  expect((await app.request("/tickets/ABC-1")).status).toBe(200);
+
+  expect(await snapshot(app, uploadDir)).toEqual(before);
+  expect(await (await app.request("/tickets/ABC-1/attachments/1")).text()).toBe("data");
+});
+
+test("confirming deletes the ticket with its attachments and files", async () => {
+  const { app, uploadDir } = await withTicket();
+  await upload(app, "ABC-1", new File(["a"], "a.txt"));
+  await upload(app, "ABC-1", new File(["b"], "b.txt"));
+
+  const res = await deleteTicket(app, "ABC-1");
+
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/projects/ABC");
+  expect(await board(app)).not.toContain("ABC-1");
+  expect((await app.request("/tickets/ABC-1/attachments/1")).status).toBe(404);
+  expect(readdirSync(uploadDir)).toEqual([]);
+});
+
+test("deleting a ticket leaves the other tickets alone", async () => {
+  const { app, uploadDir } = await withTicket();
+  await postTicket(app, "ABC", "title=Two");
+  await upload(app, "ABC-2", new File(["keep"], "keep.txt"));
+  const kept = readdirSync(uploadDir);
+  await upload(app, "ABC-1", new File(["gone"], "gone.txt"));
+
+  await deleteTicket(app, "ABC-1");
+
+  expect((await app.request("/tickets/ABC-2")).status).toBe(200);
+  expect(await (await app.request("/tickets/ABC-2/attachments/1")).text()).toBe("keep");
+  expect(readdirSync(uploadDir)).toEqual(kept);
+});
+
+test("an unknown or already deleted ticket is a 404", async () => {
+  const { app } = await withTicket();
+  expect((await app.request("/tickets/ABC-9/delete")).status).toBe(404);
+  expect((await deleteTicket(app, "ABC-9")).status).toBe(404);
+
+  await deleteTicket(app, "ABC-1");
+
+  expect((await app.request("/tickets/ABC-1")).status).toBe(404);
+  expect((await app.request("/tickets/ABC-1/delete")).status).toBe(404);
+  expect((await deleteTicket(app, "ABC-1")).status).toBe(404);
+});
+
+test.each([
+  ["the highest ticket", 2, ["ABC-2"], "ABC-3"],
+  ["the only ticket", 1, ["ABC-1"], "ABC-2"],
+  ["two in descending order", 3, ["ABC-3", "ABC-2"], "ABC-4"],
+])("a new ticket gets a new number after deleting %s", async (_what, count, deleted, next) => {
+  const { app } = await withTicket();
+  for (let i = 1; i < count; i++) await postTicket(app, "ABC", "title=More");
+  for (const ref of deleted) await deleteTicket(app, ref);
+
+  await postTicket(app, "ABC", "title=New");
+
+  expect((await app.request(`/tickets/${next}`)).status).toBe(200);
+  for (const ref of deleted) expect((await app.request(`/tickets/${ref}`)).status).toBe(404);
+});
+
+test("a deleted number stays unused after a restart", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "db-")), "tracker.db");
+  const uploadDir = mkdtempSync(join(tmpdir(), "uploads-"));
+  const a = openDb(path);
+  const before = createApp({ db: a, uploadDir });
+  await post(before, "name=Alpha&key=ABC");
+  await postTicket(before, "ABC", "title=One");
+  await deleteTicket(before, "ABC-1");
+  a.close();
+
+  const after = createApp({ db: openDb(path), uploadDir });
+  await postTicket(after, "ABC", "title=New");
+
+  expect((await after.request("/tickets/ABC-1")).status).toBe(404);
+  expect((await after.request("/tickets/ABC-2")).status).toBe(200);
+});
+
+test("a ticket is deleted under a former project key", async () => {
+  const { app } = await withTicket();
+  await postKey(app, "ABC", "XYZ");
+
+  const html = await (await app.request("/tickets/ABC-1/delete")).text();
+  expect(html).toContain("Delete XYZ-1 One?");
+  expect(html).toContain('<form method="post" action="/tickets/XYZ-1/delete">');
+
+  const res = await deleteTicket(app, "ABC-1");
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/projects/XYZ");
+  expect((await app.request("/tickets/XYZ-1")).status).toBe(404);
+});
+
+test("a ticket stays deleted when a file can't be removed", async () => {
+  const { app, uploadDir } = await withTicket();
+  await upload(app, "ABC-1", new File(["a"], "a.txt"));
+  const [first] = readdirSync(uploadDir);
+  await upload(app, "ABC-1", new File(["b"], "b.txt"));
+  // A directory in place of the first file makes its removal fail.
+  const blocked = join(uploadDir, first ?? "");
+  rmSync(blocked);
+  mkdirSync(blocked);
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    expect((await deleteTicket(app, "ABC-1")).status).toBe(303);
+    expect(logged).toHaveBeenCalledWith(
+      `Could not remove the file ${first} of a deleted ticket.`,
+      expect.anything(),
+    );
+  } finally {
+    logged.mockRestore();
+  }
+  expect((await app.request("/tickets/ABC-1")).status).toBe(404);
+  expect(readdirSync(uploadDir)).toEqual([first]);
+});
+
 const postKey = (app: ReturnType<typeof createApp>, key: string, newKey: string) =>
   app.request(`/projects/${key}/key`, {
     method: "POST",
@@ -1090,6 +1259,7 @@ const POSTS = [
   { path: "/tickets/ABC-1/status", make: () => urlencoded("status=Done") },
   { path: "/tickets/ABC-1/priority", make: () => urlencoded("priority=Urgent") },
   { path: "/tickets/ABC-1/attachments", make: fileForm },
+  { path: "/tickets/ABC-1/delete", make: () => urlencoded("") },
 ];
 
 const postFrom = (
@@ -1146,4 +1316,20 @@ test.each([
 
   expect(res.status).toBe(403);
   expect((await app.request("/projects/ABC")).status).toBe(200);
+});
+
+test("a delete from another origin keeps the ticket, its attachment and the file", async () => {
+  const { app, uploadDir } = await withTicket();
+  await upload(app, "ABC-1", new File(["data"], "a.txt"));
+  const files = readdirSync(uploadDir);
+
+  const res = await app.request("/tickets/ABC-1/delete", {
+    method: "POST",
+    headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" },
+  });
+
+  expect(res.status).toBe(403);
+  expect((await app.request("/tickets/ABC-1")).status).toBe(200);
+  expect(await (await app.request("/tickets/ABC-1/attachments/1")).text()).toBe("data");
+  expect(readdirSync(uploadDir)).toEqual(files);
 });

@@ -44,6 +44,21 @@ export const storeAttachment = async (
 
 const columns = "id, ticket_id as ticketId, name, stored_name as storedName, size";
 
+/** Removes the files of a deleted `owner`. A file that can't be removed is logged and left behind. */
+export const removeStoredFiles = async (
+  uploadDir: string,
+  storedNames: string[],
+  owner: "project" | "ticket",
+) => {
+  for (const storedName of storedNames) {
+    try {
+      await rm(join(uploadDir, storedName), { force: true });
+    } catch (err) {
+      console.error(`Could not remove the file ${storedName} of a deleted ${owner}.`, err);
+    }
+  }
+};
+
 export const listAttachments = (db: DatabaseSync, ticketId: number): Attachment[] =>
   db
     .prepare(`select ${columns} from attachments where ticket_id = ? order by id`)
