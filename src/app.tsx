@@ -137,11 +137,12 @@ const TicketPage = ({ ticket, attachments, error, values }: TicketPageProps) => 
   return (
     <Layout title={`${ticket.key} ${ticket.title}`}>
       <p>
-        <a href={`/projects/${projectKey}`}>Back to {projectKey}</a>
+        <a href={`/projects/${projectKey}`}>Back to {ticket.projectName}</a>
       </p>
       <h1>
         {ticket.key} {ticket.title}
       </h1>
+      <p>Project: {ticket.projectName}</p>
       <p>Status: {ticket.status}</p>
       <p>Priority: {ticket.priority ?? "none"}</p>
       <p>Created: {ticket.createdOn}</p>

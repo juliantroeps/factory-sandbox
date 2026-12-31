@@ -9,6 +9,7 @@ export type Priority = (typeof PRIORITIES)[number];
 export type Ticket = {
   id: number;
   projectId: number;
+  projectName: string;
   number: number;
   title: string;
   description: string;
@@ -83,7 +84,8 @@ export const listTickets = (db: DatabaseSync, projectId: number): Ticket[] =>
   db
     .prepare(
       `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status, t.priority,
-              p.key || '-' || t.number as key, date(t.created_at) as createdOn
+              p.key || '-' || t.number as key, date(t.created_at) as createdOn,
+              p.name as projectName
        from tickets t join projects p on p.id = t.project_id
        where t.project_id = ? order by ${PRIORITY_RANK}, t.number`,
     )
@@ -97,7 +99,8 @@ export const getTicketByRef = (db: DatabaseSync, ref: string): Ticket | undefine
   return db
     .prepare(
       `select t.id, t.project_id as projectId, t.number, t.title, t.description, t.status, t.priority,
-              p.key || '-' || t.number as key, date(t.created_at) as createdOn
+              p.key || '-' || t.number as key, date(t.created_at) as createdOn,
+              p.name as projectName
        from tickets t join projects p on p.id = t.project_id
        where p.key = ? and t.number = ?`,
     )

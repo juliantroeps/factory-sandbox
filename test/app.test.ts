@@ -746,3 +746,24 @@ test("editing a ticket or setting its status keeps the creation date", async () 
   expect(moved).toContain("Status: Done");
   expect(moved).toContain(CREATED);
 });
+
+test("the ticket page shows the project's name, also in the link back to the project", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=One");
+
+  const page = await ticketPage(app);
+  expect(page).toContain("<p>Project: Alpha</p>");
+  expect(page).toContain('<a href="/projects/ABC">Back to Alpha</a>');
+});
+
+test("HTML in the project's name is shown as text on the ticket page", async () => {
+  const app = testApp();
+  await post(app, "name=%3Cb%3EAlpha%3C%2Fb%3E&key=ABC");
+  await postTicket(app, "ABC", "title=One");
+
+  const page = await ticketPage(app);
+  expect(page).toContain("Project: &lt;b&gt;Alpha&lt;/b&gt;");
+  expect(page).toContain("Back to &lt;b&gt;Alpha&lt;/b&gt;");
+  expect(page).not.toContain("<b>Alpha</b>");
+});
