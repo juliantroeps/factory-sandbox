@@ -715,3 +715,34 @@ test("one project's open tickets don't count for another", async () => {
   expect(await projectRow(app, "ABC")).toContain("</a> 2 open</li>");
   expect(await projectRow(app, "XYZ")).toContain("</a> 1 open</li>");
 });
+
+// --- creation date ---
+
+/** An app with ticket ABC-1, created in the last second of a UTC day. */
+const datedApp = async () => {
+  const db = openDb(":memory:");
+  const app = createApp({ db, uploadDir: mkdtempSync(join(tmpdir(), "uploads-")) });
+  await post(app, "name=Alpha&key=ABC");
+  await postTicket(app, "ABC", "title=One");
+  db.prepare("update tickets set created_at = '2020-12-31 23:59:59'").run();
+  return app;
+};
+const CREATED = "<p>Created: 2020-12-31</p>";
+
+test("the ticket page shows the UTC creation date without a time", async () => {
+  expect(await ticketPage(await datedApp())).toContain(CREATED);
+});
+
+test("editing a ticket or setting its status keeps the creation date", async () => {
+  const app = await datedApp();
+
+  expect((await postEdit(app, "ABC-1", "title=Changed&description=d")).status).toBe(303);
+  const edited = await ticketPage(app);
+  expect(edited).toContain("Changed");
+  expect(edited).toContain(CREATED);
+
+  expect((await postStatus(app, "ABC-1", "status=Done")).status).toBe(303);
+  const moved = await ticketPage(app);
+  expect(moved).toContain("Status: Done");
+  expect(moved).toContain(CREATED);
+});

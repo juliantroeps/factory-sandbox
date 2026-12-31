@@ -144,6 +144,7 @@ const TicketPage = ({ ticket, attachments, error, values }: TicketPageProps) => 
       </h1>
       <p>Status: {ticket.status}</p>
       <p>Priority: {ticket.priority ?? "none"}</p>
+      <p>Created: {ticket.createdOn}</p>
       <p>{ticket.description}</p>
       {error ? <p role="alert">{error}</p> : null}
       <form method="post" action={`/tickets/${ticket.key}`}>
