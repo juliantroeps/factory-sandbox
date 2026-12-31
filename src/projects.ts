@@ -2,8 +2,16 @@ import type { DatabaseSync } from "node:sqlite";
 
 export type Project = { id: number; name: string; key: string };
 
-export const listProjects = (db: DatabaseSync): Project[] =>
-  db.prepare("select id, name, key from projects order by id").all() as Project[];
+export type ProjectWithOpenTickets = Project & { openTickets: number };
+
+export const listProjects = (db: DatabaseSync): ProjectWithOpenTickets[] =>
+  db
+    .prepare(
+      `select p.id, p.name, p.key,
+        (select count(*) from tickets t where t.project_id = p.id and t.status <> 'Done') as openTickets
+       from projects p order by p.id`,
+    )
+    .all() as ProjectWithOpenTickets[];
 
 export const createProject = (db: DatabaseSync, input: { name: string; key: string }) => {
   db.prepare("insert into projects (name, key) values (?, ?)").run(input.name, input.key);

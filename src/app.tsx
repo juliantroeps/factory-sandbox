@@ -19,6 +19,7 @@ import {
   getProjectByKey,
   listProjects,
   type Project,
+  type ProjectWithOpenTickets,
   validateProject,
 } from "./projects";
 import {
@@ -45,7 +46,7 @@ export type AppDeps = {
 };
 
 type HomePageProps = {
-  projects: Project[];
+  projects: ProjectWithOpenTickets[];
   error?: string;
   values?: { name: string; key: string };
 };
@@ -62,7 +63,8 @@ const HomePage = ({ projects, error, values }: HomePageProps) => (
           <li>
             <a href={`/projects/${p.key}`}>
               {p.name} ({p.key})
-            </a>
+            </a>{" "}
+            {p.openTickets} open
           </li>
         ))}
       </ul>

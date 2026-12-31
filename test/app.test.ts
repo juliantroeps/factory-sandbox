@@ -677,3 +677,41 @@ test("each status heading shows its number of tickets", async () => {
   expect(html).toContain("<h2>Done (1)</h2>");
   expect(html).toContain("<h2>Todo (0)</h2>");
 });
+
+const projectRow = async (app: ReturnType<typeof createApp>, key: string) => {
+  const html = await (await app.request("/")).text();
+  return html.match(/<li>.*?<\/li>/g)?.find((li) => li.includes(`href="/projects/${key}"`));
+};
+
+test("the home page shows how many tickets of a project are not Done", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  for (const t of ["One", "Two", "Three"]) await postTicket(app, "ABC", `title=${t}`);
+  await postStatus(app, "ABC-1", "status=Done");
+  await postStatus(app, "ABC-2", "status=In+Progress");
+
+  expect(await projectRow(app, "ABC")).toContain("</a> 2 open</li>");
+});
+
+test("a project without open tickets shows 0 open", async () => {
+  const app = testApp();
+  await post(app, "name=Empty&key=EMP");
+  await post(app, "name=Finished&key=FIN");
+  await postTicket(app, "FIN", "title=One");
+  await postStatus(app, "FIN-1", "status=Done");
+
+  expect(await projectRow(app, "EMP")).toContain("</a> 0 open</li>");
+  expect(await projectRow(app, "FIN")).toContain("</a> 0 open</li>");
+});
+
+test("one project's open tickets don't count for another", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  await post(app, "name=Xyz&key=XYZ");
+  await postTicket(app, "ABC", "title=a");
+  await postTicket(app, "ABC", "title=b");
+  await postTicket(app, "XYZ", "title=c");
+
+  expect(await projectRow(app, "ABC")).toContain("</a> 2 open</li>");
+  expect(await projectRow(app, "XYZ")).toContain("</a> 1 open</li>");
+});
