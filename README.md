@@ -21,4 +21,5 @@ TypeScript, Hono with server-rendered JSX, `node:sqlite`, uploads on disk, pnpm,
 - Forms are plain HTML posts, followed by a redirect. No client-side framework.
 - Tables are declared in `src/db.ts`.
 - Tests go through `app.request()` with an in-memory database.
+- Form posts are accepted only from the app's own origin, so a test that posts must send an `Origin` header.
 - A file name sent by a client is never used as a path on disk.

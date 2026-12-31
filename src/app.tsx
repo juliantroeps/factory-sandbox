@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { csrf } from "hono/csrf";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -257,6 +258,9 @@ const TicketPage = ({ ticket, attachments, error, values }: TicketPageProps) => 
 /** The whole app, without a port: tests call `app.request()` on it. */
 export const createApp = (deps: AppDeps) => {
   const app = new Hono();
+
+  // Before every route: a form post from another website gets a 403.
+  app.use(csrf());
 
   app.get("/", (c) => c.html(<HomePage projects={listProjects(deps.db)} />));
 
