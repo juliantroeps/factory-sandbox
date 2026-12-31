@@ -92,21 +92,24 @@ const ProjectPage = ({ project, tickets, error, values }: ProjectPageProps) => (
       {project.name} ({project.key})
     </h1>
     {tickets.length === 0 ? <p>No tickets yet.</p> : null}
-    {STATUSES.map((status) => (
-      <section>
-        <h2>{status}</h2>
-        <ul>
-          {tickets
-            .filter((t) => t.status === status)
-            .map((t) => (
+    {STATUSES.map((status) => {
+      const inStatus = tickets.filter((t) => t.status === status);
+      return (
+        <section>
+          <h2>
+            {status} ({inStatus.length})
+          </h2>
+          <ul>
+            {inStatus.map((t) => (
               <li>
                 <a href={`/tickets/${t.key}`}>{t.key}</a> {t.title}
                 {t.priority ? <> <span>{t.priority}</span></> : null}
               </li>
             ))}
-        </ul>
-      </section>
-    ))}
+          </ul>
+        </section>
+      );
+    })}
     {error ? <p role="alert">{error}</p> : null}
     <form method="post" action={`/projects/${project.key}/tickets`}>
       <label>

@@ -196,9 +196,11 @@ test("ticket descriptions are escaped", async () => {
   expect(html).not.toContain("<b>bold</b>");
 });
 
+const heading = (status: string) => new RegExp(`<h2>${status} \\(\\d+\\)</h2>`);
+
 const column = (html: string, status: string) => {
   const sections = html.match(/<section>[\s\S]*?<\/section>/g) ?? [];
-  const found = sections.find((s) => s.includes(`<h2>${status}</h2>`));
+  const found = sections.find((s) => heading(status).test(s));
   if (!found) throw new Error(`no column ${status}`);
   return found;
 };
@@ -209,7 +211,7 @@ test("a new ticket is in the Backlog column of the board", async () => {
   await postTicket(app, "ABC", "title=First");
 
   const html = await (await app.request("/projects/ABC")).text();
-  const heads = ["Backlog", "Todo", "In Progress", "Done"].map((s) => html.indexOf(`<h2>${s}</h2>`));
+  const heads = ["Backlog", "Todo", "In Progress", "Done"].map((s) => html.search(heading(s)));
   expect(heads.every((i) => i >= 0)).toBe(true);
   expect([...heads].sort((a, b) => a - b)).toEqual(heads);
   expect(column(html, "Backlog")).toContain("ABC-1");
@@ -662,4 +664,16 @@ test("attachment routes 404 for unknown tickets and attachments", async () => {
 test("a ticket without files says so", async () => {
   const { app } = await withTicket();
   expect(await (await app.request("/tickets/ABC-1")).text()).toContain("No attachments yet.");
+});
+
+test("each status heading shows its number of tickets", async () => {
+  const app = testApp();
+  await post(app, "name=Alpha&key=ABC");
+  for (const t of ["One", "Two", "Three"]) await postTicket(app, "ABC", `title=${t}`);
+  await postStatus(app, "ABC-1", "status=Done");
+
+  const html = await board(app);
+  expect(html).toContain("<h2>Backlog (2)</h2>");
+  expect(html).toContain("<h2>Done (1)</h2>");
+  expect(html).toContain("<h2>Todo (0)</h2>");
 });
